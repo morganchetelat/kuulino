@@ -1,5 +1,6 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 
+mod progres;
 mod stockage;
 
 use std::{borrow::Cow, time::Duration};
@@ -10,13 +11,14 @@ use gpui::{
 };
 use kuulino_audio::{Moteur, Note, TIMBRE};
 use kuulino_core::journal::{Essai, FORMAT, Journal, date_iso};
-use kuulino_exercices::haut_ou_bas::{self, Bilan, Details, HautOuBas, NotePlusHaute, Question};
+use kuulino_exercices::haut_ou_bas::{
+    self, Bilan, Details, HautOuBas, NotePlusHaute, Progression, Question,
+};
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
 use stockage::Stockage;
 
 const DUREE_SEANCE: Duration = Duration::from_secs(10 * 60);
-const SEANCES_AFFICHEES: usize = 5;
 
 // Jamais de rouge ni de vert : une erreur n'est pas une faute.
 const FOND: u32 = 0x1c1e24;
@@ -26,6 +28,8 @@ const BORDURE: u32 = 0x5a6274;
 const TEXTE: u32 = 0xe0e0e0;
 const DISCRET: u32 = 0x8a8f9a;
 const CHAUD: u32 = 0xffa45c;
+/// Neutre lumineux : ce qui marque un progrès. Le chaud et le froid disent trop haut ou trop bas.
+const LUMINEUX: u32 = 0xfff1cc;
 
 enum Etape {
     Accueil,
@@ -357,7 +361,7 @@ impl Kuulino {
                 bouton("commencer", "Commencer · 10 minutes")
                     .on_click(cx.listener(|this, _, _, cx| this.commencer(cx))),
             )
-            .child(self.historique())
+            .child(self.progression_accueil())
     }
 
     fn question_vue(&self, actif: bool, cx: &mut Context<Self>) -> Div {
@@ -473,65 +477,109 @@ impl Kuulino {
     }
 
     fn bilan_vue(&self, bilan: &Bilan, cx: &mut Context<Self>) -> Div {
-        let seuil = bilan.seuil.map_or("pas encore estimé".into(), |s| {
-            format!("{} cents", decimal(s, 1))
-        });
+        let progression = Progression::a(&self.bilans, Some(&bilan.seance));
+        let id = SharedString::from(format!("cadran-{}", bilan.seance));
         div()
             .flex()
             .flex_col()
             .items_center()
-            .gap_6()
-            .child(titre("Séance terminée"))
+            .gap_2()
+            .child(
+                div()
+                    .text_color(rgb(DISCRET))
+                    .child("Ton seuil aujourd'hui"),
+            )
+            .child(progres::cadran(id, &progression))
+            .child(
+                div()
+                    .max_w(px(720.))
+                    .text_center()
+                    .text_size(px(17.))
+                    .child(progres::phrase(&progression)),
+            )
+            .when(progression.seuils.len() > 1, |d| {
+                // Sans seuil aujourd'hui, le dernier point est celui d'une séance d'avant.
+                let derniere = match progression.seuil {
+                    Some(_) => "aujourd'hui".into(),
+                    None => self.date_du_dernier_seuil(Some(&bilan.seance)),
+                };
+                d.child(div().pt_1().child(progres::courbe(
+                    &progression.seuils,
+                    self.date_du_premier_seuil(),
+                    derniere,
+                    76.,
+                )))
+            })
             .child(
                 div()
                     .flex()
                     .gap_8()
-                    .child(statistique("Essais", bilan.essais.to_string()))
-                    .child(statistique("Justes", pourcentage(bilan)))
-                    .child(statistique("Seuil", seuil)),
+                    .text_sm()
+                    .text_color(rgb(DISCRET))
+                    .child(statistique(bilan.essais.to_string(), "essais"))
+                    .child(statistique(pourcentage(bilan), "justes")),
             )
-            .child(div().max_w(px(520.)).text_color(rgb(DISCRET)).child(
-                "Le seuil est l'écart que tu reconnais environ 7 fois sur 10. Il faut \
-                 en général 40 à 60 essais pour l'estimer.",
-            ))
+            .child(
+                div()
+                    .max_w(px(520.))
+                    .text_xs()
+                    .text_color(rgb(DISCRET))
+                    .child("Le seuil est l'écart que tu reconnais environ 7 fois sur 10."),
+            )
             .child(
                 bouton("nouvelle", "Nouvelle séance")
                     .on_click(cx.listener(|this, _, _, cx| this.commencer(cx))),
             )
-            .child(self.historique())
     }
 
-    /// Les dernières séances, recalculées à partir du journal.
-    fn historique(&self) -> Div {
-        let bilans = &self.bilans;
-        let lignes = bilans.iter().rev().take(SEANCES_AFFICHEES).map(|bilan| {
-            ligne([
-                date_courte(&bilan.date),
-                bilan.essais.to_string(),
-                pourcentage(bilan),
-                bilan
-                    .seuil
-                    .map_or("—".into(), |s| format!("{} cents", decimal(s, 1))),
-            ])
-            .text_color(rgb(TEXTE))
-        });
+    /// Le seuil actuel et sa courbe, recalculés à partir du journal.
+    fn progression_accueil(&self) -> Div {
+        let progression = Progression::a(&self.bilans, None);
+        let resume = match (progression.seuils.last(), progression.depart()) {
+            _ if self.bilans.is_empty() => "Aucune séance enregistrée pour l'instant.".into(),
+            (None, _) => "Pas encore de seuil : il faut en général 40 à 60 essais.".into(),
+            (Some(&seuil), Some(depart)) if progression.seuils.len() > 1 => format!(
+                "Ton seuil : {} cents, contre {} à ta première séance.",
+                decimal(seuil, 1),
+                decimal(depart, 1)
+            ),
+            (Some(&seuil), _) => format!("Ton seuil : {} cents.", decimal(seuil, 1)),
+        };
         div()
             .flex()
             .flex_col()
-            .gap_1()
-            .pt_4()
-            .text_sm()
-            .text_color(rgb(DISCRET))
-            .when(bilans.is_empty(), |d| {
-                d.child("Aucune séance enregistrée pour l'instant.")
+            .items_center()
+            .gap_3()
+            .pt_6()
+            .child(div().text_color(rgb(DISCRET)).child(resume))
+            .when(progression.seuils.len() > 1, |d| {
+                d.child(progres::courbe(
+                    &progression.seuils,
+                    self.date_du_premier_seuil(),
+                    self.date_du_dernier_seuil(None),
+                    76.,
+                ))
             })
-            .when(!bilans.is_empty(), |d| {
-                d.child("Séances précédentes")
-                    .child(ligne(
-                        ["Date", "Essais", "Justes", "Seuil"].map(String::from),
-                    ))
-                    .children(lignes)
-            })
+    }
+
+    /// Date de la dernière séance avec un seuil, jusqu'à `seance` comprise. Même lecture
+    /// de `seance` que `Progression::a` : absente ou inconnue, c'est la dernière séance.
+    fn date_du_dernier_seuil(&self, seance: Option<&str>) -> String {
+        let fin = seance
+            .and_then(|id| self.bilans.iter().position(|b| b.seance == id))
+            .map_or(self.bilans.len(), |i| i + 1);
+        self.bilans[..fin]
+            .iter()
+            .rev()
+            .find(|b| b.seuil.is_some())
+            .map_or(String::new(), |b| date_courte(&b.date))
+    }
+
+    fn date_du_premier_seuil(&self) -> String {
+        self.bilans
+            .iter()
+            .find(|b| b.seuil.is_some())
+            .map_or(String::new(), |b| date_courte(&b.date))
     }
 }
 
@@ -592,19 +640,12 @@ fn bouton(id: &'static str, texte: &'static str) -> Stateful<Div> {
         .child(texte)
 }
 
-fn statistique(libelle: &'static str, valeur: String) -> Div {
+fn statistique(valeur: String, libelle: &'static str) -> Div {
     div()
         .flex()
-        .flex_col()
-        .items_center()
-        .child(div().text_sm().text_color(rgb(DISCRET)).child(libelle))
-        .child(div().text_size(px(28.)).child(valeur))
-}
-
-fn ligne(cellules: [String; 4]) -> Div {
-    div()
-        .flex()
-        .children(cellules.map(|c| div().w(px(120.)).child(c)))
+        .gap_1()
+        .child(div().text_color(rgb(TEXTE)).child(valeur))
+        .child(libelle)
 }
 
 fn pourcentage(bilan: &Bilan) -> String {

@@ -213,6 +213,57 @@ pub fn bilans(journal: &Journal) -> Vec<Bilan> {
         .collect()
 }
 
+/// Où en est le seuil à la fin d'une séance, par rapport aux séances d'avant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progression {
+    /// Seuils estimés jusqu'à cette séance comprise, du plus ancien au plus récent.
+    /// Les séances trop courtes pour estimer un seuil n'y figurent pas.
+    pub seuils: Vec<f64>,
+    /// Seuil de cette séance.
+    pub seuil: Option<f64>,
+    /// Médiane des trois derniers seuils d'avant cette séance : une séance isolée, bonne ou
+    /// mauvaise, ne la déplace pas.
+    pub recent: Option<f64>,
+}
+
+impl Progression {
+    /// Progression à la fin de la séance `seance`, ou à la dernière séance si `seance` est
+    /// absente ou inconnue.
+    pub fn a(bilans: &[Bilan], seance: Option<&str>) -> Self {
+        let fin = seance
+            .and_then(|id| bilans.iter().position(|b| b.seance == id))
+            .map_or(bilans.len(), |i| i + 1);
+        let jusqu_ici = &bilans[..fin];
+        let seuil = jusqu_ici.last().and_then(|b| b.seuil);
+        let avant: Vec<f64> = jusqu_ici[..fin.saturating_sub(1)]
+            .iter()
+            .filter_map(|b| b.seuil)
+            .collect();
+        let recent = mediane(&avant[avant.len().saturating_sub(3)..]);
+        Self {
+            seuils: jusqu_ici.iter().filter_map(|b| b.seuil).collect(),
+            seuil,
+            recent,
+        }
+    }
+
+    /// Premier seuil mesuré.
+    pub fn depart(&self) -> Option<f64> {
+        self.seuils.first().copied()
+    }
+}
+
+fn mediane(valeurs: &[f64]) -> Option<f64> {
+    let mut triees = valeurs.to_vec();
+    triees.sort_by(f64::total_cmp);
+    let n = triees.len();
+    match n {
+        0 => None,
+        _ if n % 2 == 1 => Some(triees[n / 2]),
+        _ => Some((triees[n / 2 - 1] + triees[n / 2]) / 2.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use kuulino_core::{
@@ -319,5 +370,51 @@ mod tests {
         let seuil = exercice.seuil().expect("seuil après 150 essais");
         assert_eq!(bilans[0].seuil, Some(seuil));
         assert!((7.0..12.0).contains(&seuil), "seuil {seuil}");
+    }
+
+    /// La référence est la médiane des trois seuils d'avant, sans les séances trop courtes
+    /// ni celles qui suivent la séance regardée.
+    #[test]
+    fn la_progression_compare_aux_trois_seuils_precedents() {
+        let bilan = |seance: &str, seuil: Option<f64>| Bilan {
+            seance: seance.into(),
+            date: String::new(),
+            essais: 60,
+            bonnes: 45,
+            seuil,
+        };
+        let bilans = [
+            bilan("a", Some(10.6)),
+            bilan("b", Some(7.0)),
+            bilan("c", None),
+            bilan("d", Some(9.0)),
+            bilan("e", Some(8.5)),
+            bilan("f", Some(9.5)),
+            bilan("g", Some(5.0)),
+        ];
+
+        let f = Progression::a(&bilans, Some("f"));
+        assert_eq!(f.seuils, [10.6, 7.0, 9.0, 8.5, 9.5]);
+        assert_eq!(f.seuil, Some(9.5));
+        assert_eq!(
+            f.recent,
+            Some(8.5),
+            "médiane de 7, 9 et 8,5 : ni leur moyenne, ni avec la séance elle-même"
+        );
+        assert_eq!(f.depart(), Some(10.6));
+
+        let c = Progression::a(&bilans, Some("c"));
+        assert_eq!(c.seuil, None);
+        assert_eq!(c.recent, Some(8.8), "moyenne des deux seuils d'avant");
+
+        let premiere = Progression::a(&bilans, Some("a"));
+        assert_eq!(premiere.recent, None);
+        assert_eq!(Progression::a(&bilans, None).seuil, Some(5.0));
+        assert_eq!(Progression::a(&bilans, Some("inconnue")).seuil, Some(5.0));
+        let vide = Progression::a(&[], None);
+        assert_eq!(
+            (vide.seuils.len(), vide.seuil, vide.recent),
+            (0, None, None)
+        );
     }
 }
