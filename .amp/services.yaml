@@ -1,0 +1,9 @@
+services:
+  app:
+    # Compile kuulino-app en WebAssembly, sert la page et la recharge à chaque modification.
+    # La première compilation prend plusieurs minutes.
+    command: exec trunk serve --address 127.0.0.1 --port "$PORT"
+    cwd: crates/kuulino-app
+    portal:
+      title: Kuulino
+      description: Version navigateur. Le son se joue dans ton navigateur, au casque de préférence.
