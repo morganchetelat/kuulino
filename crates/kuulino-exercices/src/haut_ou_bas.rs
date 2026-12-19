@@ -1,0 +1,323 @@
+//! « Haut ou bas » : deux notes proches l'une après l'autre ; laquelle est la plus haute ?
+//! L'écart s'adapte en escalier pour mesurer le seuil en cents.
+
+use kuulino_core::{
+    escalier::Escalier,
+    hauteur::{NoteJouee, midi_hz, transposer},
+    journal::Journal,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::alea::Alea;
+
+pub const ID: &str = "haut_ou_bas";
+/// À augmenter si les détails ou la règle de l'escalier changent.
+/// Version 2 : la réponse désigne la note la plus haute, et non plus le sens de la seconde.
+pub const VERSION: u32 = 2;
+const NOTE_S: f64 = 0.8;
+const SILENCE_S: f64 = 0.4;
+/// Notes de référence, en MIDI : du sol grave (G2) au sol (G4), le registre courant du
+/// violoncelle.
+const REGISTRE: (u8, u8) = (43, 67);
+/// Au-delà, une série de questions où la même note est la plus haute paraît truquée.
+/// Un tirage à pile ou face pur en produit une de six ou plus une séance sur deux.
+const SERIE_MAX: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotePlusHaute {
+    Premiere,
+    Seconde,
+}
+
+impl NotePlusHaute {
+    fn autre(self) -> Self {
+        match self {
+            Self::Premiere => Self::Seconde,
+            Self::Seconde => Self::Premiere,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Question {
+    pub reference_hz: f64,
+    pub seconde_hz: f64,
+    /// Écart de la seconde note par rapport à la première : positif si elle est plus haute.
+    pub ecart_cents: f64,
+}
+
+impl Question {
+    pub fn plus_haute(&self) -> NotePlusHaute {
+        if self.ecart_cents > 0.0 {
+            NotePlusHaute::Seconde
+        } else {
+            NotePlusHaute::Premiere
+        }
+    }
+
+    /// Les deux notes, séparées par un silence.
+    pub fn notes(&self) -> [NoteJouee; 2] {
+        [
+            NoteJouee {
+                hz: self.reference_hz,
+                debut_s: 0.0,
+                duree_s: NOTE_S,
+            },
+            NoteJouee {
+                hz: self.seconde_hz,
+                debut_s: NOTE_S + SILENCE_S,
+                duree_s: NOTE_S,
+            },
+        ]
+    }
+
+    pub fn duree_s(&self) -> f64 {
+        2.0 * NOTE_S + SILENCE_S
+    }
+}
+
+/// Ce que le journal garde d'un essai, en plus des champs communs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Details {
+    pub reference_hz: f64,
+    pub seconde_hz: f64,
+    pub ecart_cents: f64,
+    pub timbre: String,
+    pub reponse: NotePlusHaute,
+    pub bonne: bool,
+    /// Depuis la fin de la dernière écoute.
+    pub temps_reponse_ms: u32,
+    /// 1 si les notes n'ont été jouées qu'une fois.
+    pub ecoutes: u32,
+}
+
+pub struct HautOuBas {
+    escalier: Escalier,
+    alea: Alea,
+    /// Note la plus haute des dernières questions, et combien de fois de suite.
+    serie: Option<(NotePlusHaute, u8)>,
+}
+
+impl HautOuBas {
+    /// Chaque séance repart de l'écart de départ : son seuil se recalcule donc à partir
+    /// de ses seules réponses.
+    pub fn new(graine: u64) -> Self {
+        Self {
+            escalier: Escalier::default(),
+            alea: Alea::new(graine),
+            serie: None,
+        }
+    }
+
+    pub fn question(&mut self) -> Question {
+        let reference_hz = midi_hz(self.alea.entre(REGISTRE.0, REGISTRE.1));
+        let tiree = if self.alea.pile() {
+            NotePlusHaute::Seconde
+        } else {
+            NotePlusHaute::Premiere
+        };
+        let plus_haute = match self.serie {
+            Some((note, n)) if note == tiree && n >= SERIE_MAX => tiree.autre(),
+            _ => tiree,
+        };
+        self.serie = match self.serie {
+            Some((note, n)) if note == plus_haute => Some((note, n + 1)),
+            _ => Some((plus_haute, 1)),
+        };
+        let ecart = self.escalier.ecart();
+        let ecart_cents = match plus_haute {
+            NotePlusHaute::Seconde => ecart,
+            NotePlusHaute::Premiere => -ecart,
+        };
+        Question {
+            reference_hz,
+            seconde_hz: transposer(reference_hz, ecart_cents),
+            ecart_cents,
+        }
+    }
+
+    /// Évalue la réponse et ajuste l'écart suivant. Renvoie vrai si elle est bonne.
+    pub fn evaluer(&mut self, question: &Question, reponse: NotePlusHaute) -> bool {
+        let bonne = reponse == question.plus_haute();
+        self.escalier.repondre(bonne);
+        bonne
+    }
+
+    pub fn ecart(&self) -> f64 {
+        self.escalier.ecart()
+    }
+
+    pub fn seuil(&self) -> Option<f64> {
+        self.escalier.seuil()
+    }
+}
+
+/// Résumé d'une séance, recalculé à partir du journal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bilan {
+    pub seance: String,
+    /// Date du premier essai.
+    pub date: String,
+    pub essais: usize,
+    pub bonnes: usize,
+    pub seuil: Option<f64>,
+}
+
+/// Bilans des séances de « Haut ou bas », de la plus ancienne à la plus récente.
+pub fn bilans(journal: &Journal) -> Vec<Bilan> {
+    struct Seance {
+        id: String,
+        date: String,
+        /// Rang de chaque essai et justesse de sa réponse.
+        reponses: Vec<(u32, bool)>,
+    }
+
+    let mut seances: Vec<Seance> = Vec::new();
+    for essai in &journal.essais {
+        if essai.exercice != ID || essai.version_exercice != VERSION {
+            continue;
+        }
+        let Ok(details) = serde_json::from_value::<Details>(essai.details.clone()) else {
+            continue;
+        };
+        let reponse = (essai.ordre, details.bonne);
+        match seances.iter_mut().find(|s| s.id == essai.seance) {
+            Some(seance) => {
+                if essai.date < seance.date {
+                    seance.date.clone_from(&essai.date);
+                }
+                seance.reponses.push(reponse);
+            }
+            None => seances.push(Seance {
+                id: essai.seance.clone(),
+                date: essai.date.clone(),
+                reponses: vec![reponse],
+            }),
+        }
+    }
+    seances.sort_by(|a, b| a.date.cmp(&b.date));
+    seances
+        .into_iter()
+        .map(|mut seance| {
+            seance.reponses.sort_by_key(|(ordre, _)| *ordre);
+            let escalier = Escalier::rejouer(seance.reponses.iter().map(|(_, bonne)| *bonne));
+            Bilan {
+                seance: seance.id,
+                date: seance.date,
+                essais: seance.reponses.len(),
+                bonnes: seance.reponses.iter().filter(|(_, bonne)| *bonne).count(),
+                seuil: escalier.seuil(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use kuulino_core::{
+        hauteur::cents,
+        journal::{Essai, FORMAT, date_iso},
+    };
+
+    use super::*;
+
+    #[test]
+    fn la_bonne_reponse_est_la_note_la_plus_haute() {
+        let mut exercice = HautOuBas::new(7);
+        for _ in 0..40 {
+            let q = exercice.question();
+            assert!((cents(q.reference_hz, q.seconde_hz) - q.ecart_cents).abs() < 1e-9);
+            let [premiere, seconde] = q.notes();
+            let attendue = if seconde.hz > premiere.hz {
+                NotePlusHaute::Seconde
+            } else {
+                NotePlusHaute::Premiere
+            };
+            assert_eq!(q.plus_haute(), attendue);
+            assert!(
+                seconde.debut_s > premiere.debut_s + premiere.duree_s,
+                "silence entre les notes"
+            );
+            assert!(seconde.debut_s + seconde.duree_s <= q.duree_s() + 1e-9);
+        }
+    }
+
+    /// Jamais plus de trois fois de suite la même note, sans tomber dans une simple
+    /// alternance ni favoriser une des deux notes.
+    #[test]
+    fn les_series_sont_limitees_sans_devenir_previsibles() {
+        let mut exercice = HautOuBas::new(1_766_140_254_051);
+        let suite: Vec<_> = (0..4000)
+            .map(|_| exercice.question().plus_haute())
+            .collect();
+        let mut series = vec![1usize];
+        for paire in suite.windows(2) {
+            if paire[0] == paire[1] {
+                *series.last_mut().unwrap() += 1;
+            } else {
+                series.push(1);
+            }
+        }
+        assert_eq!(series.iter().max(), Some(&3));
+        assert!(series.iter().filter(|&&n| n == 3).count() > 100);
+        let secondes = suite
+            .iter()
+            .filter(|&&n| n == NotePlusHaute::Seconde)
+            .count();
+        assert!((1900..2100).contains(&secondes), "{secondes} sur 4000");
+    }
+
+    /// Une séance jouée en direct et sa relecture depuis le journal donnent le même seuil.
+    #[test]
+    fn le_bilan_relu_redonne_le_seuil_de_la_seance() {
+        let mut exercice = HautOuBas::new(42);
+        let mut journal = Journal::default();
+        // Écrit dans le désordre : le bilan doit trier par rang.
+        let mut lignes = Vec::new();
+        for ordre in 1..=150 {
+            let q = exercice.question();
+            // Un auditeur qui entend au-delà de 9 cents.
+            let reponse = if q.ecart_cents.abs() > 9.0 {
+                q.plus_haute()
+            } else {
+                q.plus_haute().autre()
+            };
+            let bonne = exercice.evaluer(&q, reponse);
+            let details = Details {
+                reference_hz: q.reference_hz,
+                seconde_hz: q.seconde_hz,
+                ecart_cents: q.ecart_cents,
+                timbre: "test".into(),
+                reponse,
+                bonne,
+                temps_reponse_ms: 800,
+                ecoutes: 1,
+            };
+            lignes.push(
+                Essai {
+                    format: FORMAT,
+                    id: format!("s1-{ordre}"),
+                    appareil: "test".into(),
+                    seance: "s1".into(),
+                    ordre,
+                    date: date_iso(1_000_000 + u64::from(ordre) * 5000),
+                    exercice: ID.into(),
+                    version_exercice: VERSION,
+                    details: serde_json::to_value(details).unwrap(),
+                }
+                .ligne(),
+            );
+        }
+        lignes.reverse();
+        journal.lire(&lignes.concat());
+
+        let bilans = bilans(&journal);
+        assert_eq!(bilans.len(), 1);
+        assert_eq!(bilans[0].essais, 150);
+        assert_eq!(bilans[0].date, date_iso(1_005_000));
+        let seuil = exercice.seuil().expect("seuil après 150 essais");
+        assert_eq!(bilans[0].seuil, Some(seuil));
+        assert!((7.0..12.0).contains(&seuil), "seuil {seuil}");
+    }
+}

@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+# Les prototypes gardent leurs propres manifestes.
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+cpal = "0.18.2"
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false }
+kuulino-audio = { path = "crates/kuulino-audio" }
+kuulino-core = { path = "crates/kuulino-core" }
+kuulino-exercices = { path = "crates/kuulino-exercices" }
+log = "0.4"
+rtrb = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+web-time = "1"
+
+[profile.dev]
+opt-level = 1
+debug = false
+
+# La synthèse et le rendu doivent rester rapides en build de développement.
+[profile.dev.package."*"]
+opt-level = 2

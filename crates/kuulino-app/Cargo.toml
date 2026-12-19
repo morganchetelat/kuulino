@@ -1,0 +1,30 @@
+[package]
+name = "kuulino-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kuulino"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+gpui.workspace = true
+# Sans la feature `multithreaded` : le web tourne sur un seul thread et compile en Rust stable.
+gpui_platform.workspace = true
+kuulino-audio.workspace = true
+kuulino-core.workspace = true
+kuulino-exercices.workspace = true
+log.workspace = true
+serde_json.workspace = true
+web-time.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+wasm-bindgen = "0.2"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui = { workspace = true, features = ["font-kit", "wayland", "x11"] }
+# Sans `font-kit`, gpui_platform_macos n'affiche aucun texte.
+gpui_platform = { workspace = true, features = ["font-kit", "wayland", "x11"] }
+uuid = { version = "1", features = ["v4"] }
