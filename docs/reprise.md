@@ -110,6 +110,7 @@ Seuil « Haut ou bas » : la note la plus haute parmi deux notes de synthèse jo
 | Date | Essais | Justes | Seuil | Remarque |
 | --- | --- | --- | --- | --- |
 | 19.12.2026 | 42 | 70 % | environ 7 cents | Première mesure, dans le navigateur, avec l'ancienne question (« la seconde est-elle plus haute ou plus basse ? »). Mêmes sons. Le seuil repose sur peu d'inversions : à confirmer sur trois séances. |
+| 19.12.2026 | 66 | 78 % | 10,6 cents | Sur Mac, avec la question « Quelle note était la plus haute ? ». Le pourcentage inclut les premiers essais faciles, d'où plus de 70 %. |
 
 ## Sources
 
