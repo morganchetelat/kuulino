@@ -84,28 +84,32 @@ Règles du moteur audio :
 
 Crates à regarder : cpal (entrée et sortie audio), fundsp (synthèse), rtrb ou ringbuf (files sans verrou), et une détection de hauteur de type YIN ou pYIN. Le grave du violoncelle (do à environ 65 Hz) piège les algorithmes simples avec des erreurs d'octave.
 
-### Stockage de la progression (à décider)
+### Stockage de la progression : JSONL
 
-Garder chaque essai brut : date, exercice, stimulus, réponse, écart en cents, temps de réponse. Les seuils, la calibration et les révisions se recalculent à partir de ce journal.
+Chaque essai brut est gardé : date, exercice, stimulus, réponse, écart en cents, temps de réponse. Les seuils, la calibration et les révisions se recalculent à partir de ce journal.
 
-| Option | Natif (Mac, Linux, iOS) | Navigateur |
-| --- | --- | --- |
-| SQLite | Simple et requêtable (rusqlite) | Possible via OPFS, plus délicat |
-| Fichiers JSON ou TOML | Le plus simple | Via IndexedDB ou localStorage |
-| Trait `Storage` avec deux backends | SQLite ou fichier | IndexedDB |
+Format retenu : une ligne JSON par essai, un fichier par appareil. Apple interdit de placer une base SQLite dans iCloud (« a SQLite database's store file must never be stored in iCloud », [guide iCloud](https://developer.apple.com/library/archive/documentation/General/Conceptual/iCloudDesignGuide/Chapters/iCloudFundametals.html)), alors que le journal JSONL se synchronise tel quel. Si la relecture ralentit un jour, une base SQLite locale servira de cache reconstruit à partir des journaux. Dans le navigateur, l'historique reste en mémoire pour l'instant.
 
 Synchronisation entre Mac, iPad et iPhone : chaque appareil écrit son propre journal d'essais, et chaque appareil lit tous les journaux. Fusionner revient à additionner, donc aucun conflit. Transport pour la v1 : dossier iCloud de l'app, appelé depuis Rust via les bindings objc2 (à valider par un prototype). Plus tard, si l'app est partagée : serveur perso sur VPS, par exemple en Laravel Rust.
 
 ## Prochaine étape
 
-Passer à la conception technique de la v1 sur Mac : le module haut ou bas, puis le bourdon avec micro.
+« Haut ou bas » est jouable dans le navigateur et compile en natif Linux. Suite : le lancer sur Mac, puis le bourdon avec micro.
 
-- [ ] Choisir la structure des crates (moteur audio, socle, exercices, interface GPUI)
+- [x] Choisir la structure des crates : `kuulino-core`, `kuulino-exercices`, `kuulino-audio`, `kuulino-app` (voir le README)
 - [ ] Choisir la détection de hauteur et tester sur les graves du violoncelle
 - [ ] Choisir le timbre de référence : sample de violoncelle ou synthèse
 - [ ] Définir le critère de passage d'une étape à la suivante
-- [ ] Décider du format de stockage de la progression
+- [x] Décider du format de stockage de la progression : JSONL, un fichier par appareil
 - [ ] Prévoir la calibration de latence pour le futur module de rythme
+
+## Mesures
+
+Seuil « Haut ou bas » : la note la plus haute parmi deux notes de synthèse jouées l'une après l'autre, au casque.
+
+| Date | Essais | Justes | Seuil | Remarque |
+| --- | --- | --- | --- | --- |
+| 19.12.2026 | 42 | 70 % | environ 7 cents | Première mesure, dans le navigateur, avec l'ancienne question (« la seconde est-elle plus haute ou plus basse ? »). Mêmes sons. Le seuil repose sur peu d'inversions : à confirmer sur trois séances. |
 
 ## Sources
 
