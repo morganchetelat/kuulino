@@ -193,10 +193,15 @@ fn peindre_cadran(
     }
 }
 
-/// La courbe des seuils, une séance par point, la dernière mise en lumière.
-pub fn courbe(seuils: &[f64], premiere: String, derniere: String, hauteur: f32) -> Div {
+/// La courbe d'une mesure en cents, une séance par point, la dernière mise en lumière.
+pub fn courbe(
+    seuils: &[f64],
+    premiere: String,
+    derniere: String,
+    largeur: f32,
+    hauteur: f32,
+) -> Div {
     let seuils = seuils.to_vec();
-    let largeur = 560.;
     div()
         .flex()
         .flex_col()

@@ -13,13 +13,16 @@ App perso d'apprentissage de la musique : entraînement de l'oreille (d'abord la
 
 ## État
 
-Première version de l'exercice « Haut ou bas » : séance de 10 minutes au casque, difficulté en escalier, bilan et historique des séances.
+Deux exercices au casque, en séances de 10 minutes avec bilan et historique :
+
+- « Haut ou bas » : laquelle de deux notes proches est la plus haute, difficulté en escalier.
+- « Accord juste » : une corde à vide, puis une note jouée au doigt, fausse, à régler au curseur jusqu'à ce que la sixte majeure ne batte plus. L'app mesure l'écart restant à l'accord juste (rapport 5/3) et fait entendre l'accord de l'accordeur, 15,6 cents plus haut.
 
 | Crate | Rôle |
 | --- | --- |
 | `crates/kuulino-core` | Hauteurs et cents, escalier, format du journal. Ne dépend ni de l'audio ni de l'interface. |
-| `crates/kuulino-exercices` | Un module par exercice, pour l'instant `haut_ou_bas`. |
-| `crates/kuulino-audio` | Synthèse et lecture avec cpal, notes placées à l'échantillon près. |
+| `crates/kuulino-exercices` | Un module par exercice : `haut_ou_bas`, `accord_juste`. |
+| `crates/kuulino-audio` | Lecture avec cpal d'échantillons d'harmonium (banque FluidR3 GM, licence MIT) dans une petite salle, notes placées à l'échantillon près, hauteur réglable pendant qu'une note sonne. |
 | `crates/kuulino-app` | Interface GPUI, déroulé de la séance, journal sur disque. |
 
 Le journal est un fichier JSONL par appareil, dans `~/Library/Application Support/Kuulino/journal/` sur Mac et `~/.local/share/kuulino/journal/` sur Linux. La variable `KUULINO_DONNEES` désigne un autre dossier, pour essayer sans toucher au vrai journal. Dans le navigateur, l'historique reste en mémoire.

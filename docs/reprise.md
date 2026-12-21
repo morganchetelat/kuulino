@@ -96,9 +96,13 @@ Synchronisation entre Mac, iPad et iPhone : chaque appareil écrit son propre jo
 
 « Haut ou bas » est jouable dans le navigateur et compile en natif Linux. Suite : le lancer sur Mac, puis le bourdon avec micro.
 
+« Accord juste » (20.12.2026) reprend un exercice du professeur : ré à vide, puis si au premier doigt sur la corde de la. La note du doigt part décalée de 10 à 40 cents et se règle au curseur ; l'erreur restante est mesurée par rapport à la sixte juste (5/3), pas au tempérament égal. Le curseur ne montre aucune graduation et sa position ne dit pas où est le juste. Après la réponse, on compare en direct sa version, l'accord juste et celui de l'accordeur. Sixtes sur do, sol et ré pour varier le registre. L'accord sonne par coups d'archet de 6 secondes, et non en bourdon tenu, trop fatigant : bouger le curseur relance un coup. Une pause (P) coupe le son et arrête le temps de la séance ; S coupe seulement le son.
+
+Timbre (21.12.2026) : harmonium de la banque FluidR3 GM (licence MIT), dans une petite salle, pour les deux exercices. Morgan trouvait les synthèses fatigantes. Les autres sons ont été écartés après mesure : les violoncelles des banques MIDI ont un vibrato enregistré de ±10 cents, qui laisse une pulsation de timbre même redressé ; les notes sans vibrato d'Iowa durent 1,5 s et il faut les allonger par raccords audibles ; celles du Philharmonia durent moins d'une seconde ; les orgues et les cors des banques libres pulsent de 15 à 50 % ; la clarinette bat à peine sur la sixte, faute de 3e harmonique sur le si ; la resynthèse du violoncelle d'Iowa sonnait synthétique et désagréable. Chaque échantillon d'harmonium boucle sur quelques périodes, donc le son tenu est parfaitement stable ; la boucle compte un nombre entier de trames, ce qui décale sa hauteur de quelques cents, et le moteur la calcule à partir de la longueur de boucle. Piste ouverte : enregistrer le violoncelle de Morgan, sans vibrato, en notes longues.
+
 - [x] Choisir la structure des crates : `kuulino-core`, `kuulino-exercices`, `kuulino-audio`, `kuulino-app` (voir le README)
 - [ ] Choisir la détection de hauteur et tester sur les graves du violoncelle
-- [ ] Choisir le timbre de référence : sample de violoncelle ou synthèse
+- [x] Choisir le timbre de référence : harmonium pour l'instant (voir ci-dessous)
 - [ ] Définir le critère de passage d'une étape à la suivante
 - [x] Décider du format de stockage de la progression : JSONL, un fichier par appareil
 - [ ] Prévoir la calibration de latence pour le futur module de rythme

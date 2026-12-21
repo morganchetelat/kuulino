@@ -1,18 +1,20 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 
+mod accord;
 mod progres;
 mod stockage;
 
 use std::{borrow::Cow, time::Duration};
 
 use gpui::{
-    App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, SharedString, Stateful, Task,
-    TitlebarOptions, Window, WindowOptions, div, prelude::*, px, rgb,
+    App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent, Pixels,
+    SharedString, Stateful, Task, TitlebarOptions, Window, WindowOptions, div, prelude::*, px, rgb,
 };
 use kuulino_audio::{Moteur, Note, TIMBRE};
 use kuulino_core::journal::{Essai, FORMAT, Journal, date_iso};
-use kuulino_exercices::haut_ou_bas::{
-    self, Bilan, Details, HautOuBas, NotePlusHaute, Progression, Question,
+use kuulino_exercices::{
+    accord_juste::{self, AccordJuste},
+    haut_ou_bas::{self, Bilan, Details, HautOuBas, NotePlusHaute, Progression, Question},
 };
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -28,6 +30,7 @@ const BORDURE: u32 = 0x5a6274;
 const TEXTE: u32 = 0xe0e0e0;
 const DISCRET: u32 = 0x8a8f9a;
 const CHAUD: u32 = 0xffa45c;
+const FROID: u32 = 0x6cb4ff;
 /// Neutre lumineux : ce qui marque un progrès. Le chaud et le froid disent trop haut ou trop bas.
 const LUMINEUX: u32 = 0xfff1cc;
 
@@ -45,16 +48,60 @@ enum Etape {
         bonne: bool,
     },
     Bilan(Bilan),
+    /// La note du doigt se règle au curseur. `depuis` marque l'entrée de la note du doigt.
+    Ajuste {
+        question: accord_juste::Question,
+        decalage: f64,
+        depuis: Instant,
+    },
+    AccordRevele {
+        question: accord_juste::Question,
+        decalage: f64,
+        /// La version de l'accord qui sonne.
+        ecoute: accord::Version,
+    },
+    AccordBilan(accord_juste::Bilan),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sorte {
+    HautOuBas,
+    Accord,
+}
+
+impl Sorte {
+    fn nom(self) -> &'static str {
+        match self {
+            Self::HautOuBas => "Haut ou bas",
+            Self::Accord => "Accord juste",
+        }
+    }
+}
+
+enum Exercice {
+    HautOuBas(HautOuBas),
+    Accord(AccordJuste),
 }
 
 struct Seance {
     id: String,
     debut: Instant,
-    exercice: HautOuBas,
+    exercice: Exercice,
     /// Essais répondus.
     essais: u32,
     /// Écoutes de la question en cours.
     ecoutes: u32,
+    /// Début de la pause en cours. Le temps passé en pause ne compte pas dans la séance.
+    pause: Option<Instant>,
+}
+
+impl Seance {
+    /// Temps de séance écoulé, sans les pauses.
+    fn ecoule(&self) -> Duration {
+        self.pause
+            .unwrap_or_else(Instant::now)
+            .duration_since(self.debut)
+    }
 }
 
 struct Kuulino {
@@ -63,14 +110,22 @@ struct Kuulino {
     journal: Journal,
     /// Bilans des séances, recalculés à l'ouverture et à chaque fin de séance.
     bilans: Vec<Bilan>,
+    bilans_accord: Vec<accord_juste::Bilan>,
     moteur: Option<Moteur>,
     etape: Etape,
     seance: Option<Seance>,
     /// Essai pas encore écrit après un échec d'écriture, à réessayer tel quel.
     en_attente: Option<Essai>,
+    /// Échec d'écriture du journal, jusqu'au prochain enregistrement réussi.
     erreur: Option<SharedString>,
+    /// Échec du son, jusqu'au prochain appel au son réussi.
+    erreur_son: Option<SharedString>,
     avertissement: Option<SharedString>,
     minuterie: Option<Task<()>>,
+    /// Curseur tenu : position verticale du pointeur et décalage au moment de la prise.
+    glisse: Option<(Pixels, f64)>,
+    /// Fin du coup d'archet en cours dans « Accord juste ».
+    son_fin: Option<Instant>,
 }
 
 impl Kuulino {
@@ -80,35 +135,40 @@ impl Kuulino {
             focus,
             stockage,
             bilans: haut_ou_bas::bilans(&journal),
+            bilans_accord: accord_juste::bilans(&journal),
             journal,
             moteur: None,
             etape: Etape::Accueil,
             seance: None,
             en_attente: None,
             erreur: None,
+            erreur_son: None,
             avertissement: avertissement.map(Into::into),
             minuterie: None,
+            glisse: None,
+            son_fin: None,
         }
     }
 
-    fn commencer(&mut self, cx: &mut Context<Self>) {
+    fn commencer(&mut self, sorte: Sorte, cx: &mut Context<Self>) {
         if self.moteur.is_none() {
-            match Moteur::ouvrir() {
-                Ok(moteur) => self.moteur = Some(moteur),
-                Err(erreur) => {
-                    self.erreur = Some(format!("Pas de son : {erreur:#}").into());
-                    cx.notify();
-                    return;
-                }
+            self.moteur = self.suivre_son(Moteur::ouvrir(), "Pas de son");
+            if self.moteur.is_none() {
+                cx.notify();
+                return;
             }
         }
         let maintenant = maintenant_ms();
         self.seance = Some(Seance {
             id: format!("{}:{maintenant}", self.stockage.appareil),
             debut: Instant::now(),
-            exercice: HautOuBas::new(maintenant),
+            exercice: match sorte {
+                Sorte::HautOuBas => Exercice::HautOuBas(HautOuBas::new(maintenant)),
+                Sorte::Accord => Exercice::Accord(AccordJuste::new(maintenant)),
+            },
             essais: 0,
             ecoutes: 0,
+            pause: None,
         });
         self.question_suivante(cx);
     }
@@ -117,21 +177,30 @@ impl Kuulino {
         let Some(seance) = &mut self.seance else {
             return;
         };
-        if seance.debut.elapsed() >= DUREE_SEANCE {
+        if seance.ecoule() >= DUREE_SEANCE {
             self.terminer(cx);
             return;
         }
-        let question = seance.exercice.question();
         seance.ecoutes = 0;
+        let exercice = match &mut seance.exercice {
+            Exercice::HautOuBas(exercice) => exercice,
+            Exercice::Accord(exercice) => {
+                let question = exercice.question();
+                self.accord_commencer(question, cx);
+                return;
+            }
+        };
+        let question = exercice.question();
         // Quitte l'étape « Revele » avant de jouer, sinon `ecouter` y verrait une réécoute.
         self.etape = Etape::Ecoute(question);
-        self.ecouter(question, cx);
+        self.ecouter(question, true, cx);
     }
 
     /// Joue la question. Avant la réponse, celle-ci n'est acceptée qu'une fois les notes
-    /// finies ; après, la réécoute ne change rien à l'essai.
-    fn ecouter(&mut self, question: Question, cx: &mut Context<Self>) {
-        let (Some(moteur), Some(seance)) = (&mut self.moteur, &mut self.seance) else {
+    /// finies ; après, la réécoute ne change rien à l'essai. `compter` est faux quand on
+    /// rejoue la question après une pause : ce n'est pas une écoute demandée.
+    fn ecouter(&mut self, question: Question, compter: bool, cx: &mut Context<Self>) {
+        let (Some(moteur), Some(_)) = (&mut self.moteur, &self.seance) else {
             return;
         };
         let notes = question.notes().map(|n| Note {
@@ -139,18 +208,19 @@ impl Kuulino {
             debut_s: n.debut_s,
             duree_s: n.duree_s,
         });
-        let duree = match moteur.jouer(&notes) {
-            Ok(duree) => duree,
-            Err(erreur) => {
-                self.erreur = Some(format!("Lecture impossible : {erreur:#}").into());
-                cx.notify();
-                return;
-            }
+        let resultat = moteur.jouer(&notes);
+        let Some(duree) = self.suivre_son(resultat, "Lecture impossible") else {
+            cx.notify();
+            return;
         };
         if matches!(self.etape, Etape::Revele { .. }) {
             return;
         }
-        seance.ecoutes += 1;
+        if let Some(seance) = &mut self.seance
+            && compter
+        {
+            seance.ecoutes += 1;
+        }
         self.etape = Etape::Ecoute(question);
         self.minuterie = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duree).await;
@@ -169,13 +239,20 @@ impl Kuulino {
     }
 
     fn reecouter(&mut self, cx: &mut Context<Self>) {
+        match self.etape {
+            Etape::Ajuste {
+                question, decalage, ..
+            } => return self.accord_ecouter(question, decalage, true, cx),
+            Etape::AccordRevele { .. } => return self.accord_comparer(accord::Version::Toi, cx),
+            _ => {}
+        }
         let question = match self.etape {
             Etape::Ecoute(question)
             | Etape::Reponse { question, .. }
             | Etape::Revele { question, .. } => question,
             _ => return,
         };
-        self.ecouter(question, cx);
+        self.ecouter(question, true, cx);
     }
 
     fn repondre(&mut self, reponse: NotePlusHaute, cx: &mut Context<Self>) {
@@ -185,7 +262,10 @@ impl Kuulino {
         let Some(seance) = &mut self.seance else {
             return;
         };
-        let bonne = seance.exercice.evaluer(&question, reponse);
+        let Exercice::HautOuBas(exercice) = &mut seance.exercice else {
+            return;
+        };
+        let bonne = exercice.evaluer(&question, reponse);
         seance.essais += 1;
         let details = Details {
             reference_hz: question.reference_hz,
@@ -244,6 +324,62 @@ impl Kuulino {
         self.question_suivante(cx);
     }
 
+    /// Met la séance en pause en coupant le son, ou la reprend en rejouant la question.
+    fn basculer_pause(&mut self, cx: &mut Context<Self>) {
+        let Some(seance) = &mut self.seance else {
+            return;
+        };
+        let Some(depuis) = seance.pause.take() else {
+            seance.pause = Some(Instant::now());
+            // Sans minuterie, une écoute coupée ne passe pas à la réponse pendant la pause.
+            self.minuterie = None;
+            self.glisse = None;
+            self.son_fin = None;
+            self.couper_son(cx);
+            return;
+        };
+        seance.debut += depuis.elapsed();
+        match self.etape {
+            Etape::Ecoute(question) | Etape::Reponse { question, .. } => {
+                self.ecouter(question, false, cx)
+            }
+            Etape::Ajuste {
+                question, decalage, ..
+            } => self.accord_ecouter(question, decalage, false, cx),
+            Etape::AccordRevele { ecoute, .. } => self.accord_comparer(ecoute, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Coupe le son en cours sans arrêter la séance. Réécouter ou régler le relance.
+    fn couper_son(&mut self, cx: &mut Context<Self>) {
+        self.son_fin = None;
+        if let Some(moteur) = &mut self.moteur {
+            let resultat = moteur.couper();
+            self.suivre_son(resultat, "Son non coupé");
+        }
+        cx.notify();
+    }
+
+    /// Retient l'échec d'un appel au son, ou l'efface quand le son remarche.
+    fn suivre_son<T>(&mut self, resultat: anyhow::Result<T>, echec: &str) -> Option<T> {
+        match resultat {
+            Ok(valeur) => {
+                self.erreur_son = None;
+                Some(valeur)
+            }
+            Err(erreur) => {
+                self.erreur_son = Some(format!("{echec} : {erreur:#}").into());
+                None
+            }
+        }
+    }
+
+    fn en_pause(&self) -> bool {
+        self.seance.as_ref().is_some_and(|s| s.pause.is_some())
+    }
+
     /// Termine la séance, sauf si un essai reste impossible à enregistrer : la séance reste
     /// alors ouverte pour qu'il ne se perde pas.
     fn terminer(&mut self, cx: &mut Context<Self>) {
@@ -257,16 +393,27 @@ impl Kuulino {
         // Fermer le flux libère la sortie audio entre deux séances ; `commencer` le rouvre.
         self.moteur = None;
         self.minuterie = None;
+        self.glisse = None;
+        self.son_fin = None;
         let Some(seance) = self.seance.take() else {
             return;
         };
         self.bilans = haut_ou_bas::bilans(&self.journal);
-        self.etape = self
-            .bilans
-            .iter()
-            .find(|bilan| bilan.seance == seance.id)
-            .cloned()
-            .map_or(Etape::Accueil, Etape::Bilan);
+        self.bilans_accord = accord_juste::bilans(&self.journal);
+        self.etape = match seance.exercice {
+            Exercice::HautOuBas(_) => self
+                .bilans
+                .iter()
+                .find(|bilan| bilan.seance == seance.id)
+                .cloned()
+                .map_or(Etape::Accueil, Etape::Bilan),
+            Exercice::Accord(_) => self
+                .bilans_accord
+                .iter()
+                .find(|bilan| bilan.seance == seance.id)
+                .cloned()
+                .map_or(Etape::Accueil, Etape::AccordBilan),
+        };
         cx.notify();
     }
 
@@ -276,31 +423,92 @@ impl Kuulino {
             return;
         }
         let en_seance = self.seance.is_some();
+        if self.en_pause() {
+            match event.keystroke.key.as_str() {
+                "p" => self.basculer_pause(cx),
+                "escape" => self.terminer(cx),
+                _ => return,
+            }
+            cx.stop_propagation();
+            return;
+        }
         match (&self.etape, event.keystroke.key.as_str()) {
-            (Etape::Accueil | Etape::Bilan(_), "enter" | "space") => self.commencer(cx),
+            (Etape::Accueil, "1") => self.commencer(Sorte::HautOuBas, cx),
+            (Etape::Accueil, "2") => self.commencer(Sorte::Accord, cx),
+            (Etape::Bilan(_), "enter" | "space") => self.commencer(Sorte::HautOuBas, cx),
+            (Etape::AccordBilan(_), "enter" | "space") => self.commencer(Sorte::Accord, cx),
+            (Etape::Bilan(_) | Etape::AccordBilan(_), "escape") => {
+                self.etape = Etape::Accueil;
+                cx.notify();
+            }
+            (Etape::Ajuste { .. }, "up") => self.accord_deplacer(1.0, cx),
+            (Etape::Ajuste { .. }, "down") => self.accord_deplacer(-1.0, cx),
+            (Etape::Ajuste { .. }, "enter" | "space") => self.accord_valider(cx),
+            (Etape::AccordRevele { .. }, "j") => self.accord_comparer(accord::Version::Juste, cx),
+            (Etape::AccordRevele { .. }, "t") => {
+                self.accord_comparer(accord::Version::Accordeur, cx)
+            }
+            (Etape::AccordRevele { .. }, "enter" | "space") => self.continuer(cx),
             (Etape::Reponse { .. }, "left" | "1") => self.repondre(NotePlusHaute::Premiere, cx),
             (Etape::Reponse { .. }, "right" | "2") => self.repondre(NotePlusHaute::Seconde, cx),
             (Etape::Revele { .. }, "enter" | "space") => self.continuer(cx),
             (_, "r") if en_seance => self.reecouter(cx),
+            (_, "p") if en_seance => self.basculer_pause(cx),
+            (_, "s") if en_seance => self.couper_son(cx),
             (_, "escape") if en_seance => self.terminer(cx),
-            _ => {}
+            _ => return,
         }
+        // Dans le navigateur, une Entrée laissée au navigateur revient en seconde Entrée,
+        // qui passerait l'accord tout juste validé.
+        cx.stop_propagation();
     }
 
     fn entete(&self) -> Div {
         let progression = self.seance.as_ref().map(|seance| {
+            let minutes = seance.ecoule().as_secs() / 60;
+            let exercice = match &seance.exercice {
+                Exercice::HautOuBas(exercice) => exercice,
+                Exercice::Accord(_) => {
+                    let numero = match self.etape {
+                        Etape::AccordRevele { .. } => seance.essais,
+                        _ => seance.essais + 1,
+                    };
+                    let pause = if seance.pause.is_some() {
+                        " · en pause"
+                    } else {
+                        ""
+                    };
+                    return format!("Accord {numero} · {minutes} min sur 10{pause}");
+                }
+            };
             // Une fois la réponse donnée, l'essai affiché reste celui qu'on vient de jouer,
             // et non le suivant que l'escalier a déjà préparé.
             let (numero, ecart) = match &self.etape {
                 Etape::Revele { question, .. } => (seance.essais, question.ecart_cents.abs()),
-                _ => (seance.essais + 1, seance.exercice.ecart()),
+                _ => (seance.essais + 1, exercice.ecart()),
+            };
+            let pause = if seance.pause.is_some() {
+                " · en pause"
+            } else {
+                ""
             };
             format!(
-                "Essai {numero} · {} min sur 10 · écart {} cents",
-                seance.debut.elapsed().as_secs() / 60,
+                "Essai {numero} · {minutes} min sur 10 · écart {} cents{pause}",
                 decimal(ecart, 1)
             )
         });
+        let sorte = match (&self.seance, &self.etape) {
+            (
+                Some(Seance {
+                    exercice: Exercice::HautOuBas(_),
+                    ..
+                }),
+                _,
+            )
+            | (None, Etape::Bilan(_)) => Some(Sorte::HautOuBas),
+            (Some(_), _) | (None, Etape::AccordBilan(_)) => Some(Sorte::Accord),
+            _ => None,
+        };
         div()
             .flex()
             .justify_between()
@@ -312,19 +520,34 @@ impl Kuulino {
                     .flex()
                     .gap_2()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Kuulino"))
-                    .child(div().text_color(rgb(DISCRET)).child("Haut ou bas")),
+                    .children(sorte.map(|s| div().text_color(rgb(DISCRET)).child(s.nom()))),
             )
             .children(progression.map(|p| div().text_color(rgb(DISCRET)).child(p)))
     }
 
     fn pied(&self) -> Div {
         let aide = match self.etape {
-            Etape::Accueil | Etape::Bilan(_) => "Entrée : commencer",
-            Etape::Ecoute(_) => "Écoute…   R : réécouter   Échap : terminer",
-            Etape::Reponse { .. } => {
-                "← ou 1 : la première   → ou 2 : la seconde   R : réécouter   Échap : terminer"
+            _ if self.en_pause() => "P : reprendre   Échap : terminer",
+            Etape::Accueil => "1 : haut ou bas   2 : accord juste",
+            Etape::Bilan(_) | Etape::AccordBilan(_) => "Entrée : nouvelle séance   Échap : accueil",
+            Etape::Ajuste { .. } => {
+                "↑ ↓ ou glisser : régler   Entrée : c'est juste   R : réécouter   S : silence   \
+                 P : pause   Échap : terminer"
             }
-            Etape::Revele { .. } => "Entrée : suivant   R : réécouter   Échap : terminer",
+            Etape::AccordRevele { .. } => {
+                "R : ta version   J : juste   T : accordeur   S : silence   Entrée : suivant   P : pause   \
+                 Échap : terminer"
+            }
+            Etape::Ecoute(_) => {
+                "Écoute…   R : réécouter   S : silence   P : pause   Échap : terminer"
+            }
+            Etape::Reponse { .. } => {
+                "← ou 1 : la première   → ou 2 : la seconde   R : réécouter   S : silence   \
+                 P : pause   Échap : terminer"
+            }
+            Etape::Revele { .. } => {
+                "Entrée : suivant   R : réécouter   S : silence   P : pause   Échap : terminer"
+            }
         };
         div()
             .flex()
@@ -334,9 +557,10 @@ impl Kuulino {
             .py_3()
             .text_sm()
             .children(
-                self.erreur
-                    .clone()
-                    .map(|e| div().text_color(rgb(CHAUD)).child(e)),
+                [&self.erreur, &self.erreur_son]
+                    .into_iter()
+                    .flatten()
+                    .map(|e| div().text_color(rgb(CHAUD)).child(e.clone())),
             )
             .children(
                 self.avertissement
@@ -349,19 +573,32 @@ impl Kuulino {
     fn accueil(&self, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
-            .flex_col()
-            .items_center()
             .gap_6()
-            .child(titre("Haut ou bas"))
-            .child(div().max_w(px(520.)).text_color(rgb(DISCRET)).child(
-                "Deux notes proches, l'une après l'autre. Laquelle est la plus haute ? \
-                 L'écart se resserre quand tu réussis. Écoute au casque.",
-            ))
             .child(
-                bouton("commencer", "Commencer · 10 minutes")
-                    .on_click(cx.listener(|this, _, _, cx| this.commencer(cx))),
+                carte(
+                    Sorte::HautOuBas.nom(),
+                    "Deux notes proches, l'une après l'autre. Laquelle est la plus haute ? \
+                     L'écart se resserre quand tu réussis.",
+                )
+                .child(self.progression_accueil())
+                .child(
+                    bouton("commencer", "Commencer · 10 min (1)").on_click(
+                        cx.listener(|this, _, _, cx| this.commencer(Sorte::HautOuBas, cx)),
+                    ),
+                ),
             )
-            .child(self.progression_accueil())
+            .child(
+                carte(
+                    Sorte::Accord.nom(),
+                    "La corde à vide, puis la note du doigt, fausse. Monte-la ou descends-la \
+                     jusqu'à ce que l'accord ne batte plus.",
+                )
+                .child(self.accord_accueil())
+                .child(
+                    bouton("commencer-accord", "Commencer · 10 min (2)")
+                        .on_click(cx.listener(|this, _, _, cx| this.commencer(Sorte::Accord, cx))),
+                ),
+            )
     }
 
     fn question_vue(&self, actif: bool, cx: &mut Context<Self>) -> Div {
@@ -470,9 +707,44 @@ impl Kuulino {
                         .on_click(cx.listener(|this, _, _, cx| this.continuer(cx))),
                 )
             })
+            .child(bouton_silence(cx))
+            .child(bouton_pause(cx))
             .child(
                 bouton("terminer", "Terminer (Échap)")
                     .on_click(cx.listener(|this, _, _, cx| this.terminer(cx))),
+            )
+    }
+
+    fn pause_vue(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_4()
+            .child(
+                div()
+                    .text_size(px(32.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("En pause"),
+            )
+            .child(
+                div()
+                    .text_color(rgb(DISCRET))
+                    .child("Le son est coupé et le temps de la séance est arrêté."),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .pt_2()
+                    .child(
+                        bouton("reprendre", "Reprendre (P)")
+                            .on_click(cx.listener(|this, _, _, cx| this.basculer_pause(cx))),
+                    )
+                    .child(
+                        bouton("terminer", "Terminer (Échap)")
+                            .on_click(cx.listener(|this, _, _, cx| this.terminer(cx))),
+                    ),
             )
     }
 
@@ -507,6 +779,7 @@ impl Kuulino {
                     &progression.seuils,
                     self.date_du_premier_seuil(),
                     derniere,
+                    560.,
                     76.,
                 )))
             })
@@ -528,7 +801,7 @@ impl Kuulino {
             )
             .child(
                 bouton("nouvelle", "Nouvelle séance")
-                    .on_click(cx.listener(|this, _, _, cx| this.commencer(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.commencer(Sorte::HautOuBas, cx))),
             )
     }
 
@@ -548,16 +821,16 @@ impl Kuulino {
         div()
             .flex()
             .flex_col()
-            .items_center()
             .gap_3()
-            .pt_6()
-            .child(div().text_color(rgb(DISCRET)).child(resume))
+            .flex_1()
+            .child(div().text_sm().child(resume))
             .when(progression.seuils.len() > 1, |d| {
                 d.child(progres::courbe(
                     &progression.seuils,
                     self.date_du_premier_seuil(),
                     self.date_du_dernier_seuil(None),
-                    76.,
+                    LARGEUR_COURBE_CARTE,
+                    56.,
                 ))
             })
     }
@@ -586,6 +859,7 @@ impl Kuulino {
 impl Render for Kuulino {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let contenu = match &self.etape {
+            _ if self.en_pause() => self.pause_vue(cx),
             Etape::Accueil => self.accueil(cx),
             Etape::Ecoute(_) => self.question_vue(false, cx),
             Etape::Reponse { .. } => self.question_vue(true, cx),
@@ -595,10 +869,27 @@ impl Render for Kuulino {
                 bonne,
             } => self.revele(*question, *reponse, *bonne, cx),
             Etape::Bilan(bilan) => self.bilan_vue(bilan, cx),
+            Etape::Ajuste {
+                question, decalage, ..
+            } => self.accord_ajuste_vue(question, *decalage, cx),
+            Etape::AccordRevele {
+                question,
+                decalage,
+                ecoute,
+            } => self.accord_revele_vue(question, *decalage, *ecoute, cx),
+            Etape::AccordBilan(bilan) => self.accord_bilan_vue(bilan, cx),
         };
         div()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.touche(event, cx)))
+            // Le curseur suit le pointeur partout dans la fenêtre tant que le bouton est tenu.
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.accord_glisser(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.glisse = None),
+            )
             .size_full()
             .flex()
             .flex_col()
@@ -620,11 +911,27 @@ impl Render for Kuulino {
     }
 }
 
-fn titre(texte: &'static str) -> Div {
+/// Largeur utile d'une carte de l'accueil.
+const LARGEUR_COURBE_CARTE: f32 = 344.;
+
+/// Un exercice sur l'accueil : son nom, ce qu'on y fait, puis ce que la carte ajoute.
+fn carte(nom: &'static str, description: &'static str) -> Div {
     div()
-        .text_size(px(32.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(texte)
+        .w(px(LARGEUR_COURBE_CARTE + 48.))
+        .h(px(380.))
+        .flex()
+        .flex_col()
+        .gap_4()
+        .p_6()
+        .rounded_lg()
+        .bg(rgb(PANNEAU))
+        .child(
+            div()
+                .text_size(px(24.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(nom),
+        )
+        .child(div().text_color(rgb(DISCRET)).child(description))
 }
 
 fn bouton(id: &'static str, texte: &'static str) -> Stateful<Div> {
@@ -638,6 +945,14 @@ fn bouton(id: &'static str, texte: &'static str) -> Stateful<Div> {
         .active(|s| s.bg(rgb(0x5a6274)))
         .cursor_pointer()
         .child(texte)
+}
+
+fn bouton_silence(cx: &mut Context<Kuulino>) -> Stateful<Div> {
+    bouton("silence", "Silence (S)").on_click(cx.listener(|this, _, _, cx| this.couper_son(cx)))
+}
+
+fn bouton_pause(cx: &mut Context<Kuulino>) -> Stateful<Div> {
+    bouton("pause", "Pause (P)").on_click(cx.listener(|this, _, _, cx| this.basculer_pause(cx)))
 }
 
 fn statistique(valeur: String, libelle: &'static str) -> Div {

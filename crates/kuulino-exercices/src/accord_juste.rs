@@ -188,6 +188,9 @@ pub struct Details {
     pub timbre: String,
     /// Depuis l'entrée de la note haute à la dernière écoute.
     pub temps_reponse_ms: u32,
+    /// Écoutes de la corde à vide puis de la note du doigt : 1 au départ, plus une par
+    /// réécoute demandée (R). Les coups d'archet relancés en bougeant le curseur ne
+    /// comptent pas.
     pub ecoutes: u32,
 }
 
