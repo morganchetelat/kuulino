@@ -20,6 +20,11 @@ impl Alea {
         debut + (self.suivant() % (u64::from(fin - debut) + 1)) as u8
     }
 
+    /// Réel dans `debut..fin`.
+    pub fn reel(&mut self, debut: f64, fin: f64) -> f64 {
+        debut + (fin - debut) * (self.suivant() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
     pub fn pile(&mut self) -> bool {
         self.suivant() & 1 == 1
     }
