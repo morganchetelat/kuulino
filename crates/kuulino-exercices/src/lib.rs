@@ -3,3 +3,14 @@
 
 mod alea;
 pub mod haut_ou_bas;
+
+fn mediane(valeurs: &[f64]) -> Option<f64> {
+    let mut triees = valeurs.to_vec();
+    triees.sort_by(f64::total_cmp);
+    let n = triees.len();
+    match n {
+        0 => None,
+        _ if n % 2 == 1 => Some(triees[n / 2]),
+        _ => Some((triees[n / 2 - 1] + triees[n / 2]) / 2.0),
+    }
+}

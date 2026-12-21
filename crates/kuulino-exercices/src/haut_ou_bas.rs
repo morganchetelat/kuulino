@@ -4,11 +4,11 @@
 use kuulino_core::{
     escalier::Escalier,
     hauteur::{NoteJouee, midi_hz, transposer},
-    journal::Journal,
+    journal::{Journal, seances},
 };
 use serde::{Deserialize, Serialize};
 
-use crate::alea::Alea;
+use crate::{alea::Alea, mediane};
 
 pub const ID: &str = "haut_ou_bas";
 /// À augmenter si les détails ou la règle de l'escalier changent.
@@ -166,48 +166,16 @@ pub struct Bilan {
 
 /// Bilans des séances de « Haut ou bas », de la plus ancienne à la plus récente.
 pub fn bilans(journal: &Journal) -> Vec<Bilan> {
-    struct Seance {
-        id: String,
-        date: String,
-        /// Rang de chaque essai et justesse de sa réponse.
-        reponses: Vec<(u32, bool)>,
-    }
-
-    let mut seances: Vec<Seance> = Vec::new();
-    for essai in &journal.essais {
-        if essai.exercice != ID || essai.version_exercice != VERSION {
-            continue;
-        }
-        let Ok(details) = serde_json::from_value::<Details>(essai.details.clone()) else {
-            continue;
-        };
-        let reponse = (essai.ordre, details.bonne);
-        match seances.iter_mut().find(|s| s.id == essai.seance) {
-            Some(seance) => {
-                if essai.date < seance.date {
-                    seance.date.clone_from(&essai.date);
-                }
-                seance.reponses.push(reponse);
-            }
-            None => seances.push(Seance {
-                id: essai.seance.clone(),
-                date: essai.date.clone(),
-                reponses: vec![reponse],
-            }),
-        }
-    }
-    seances.sort_by(|a, b| a.date.cmp(&b.date));
-    seances
+    seances::<Details>(journal, ID, VERSION)
         .into_iter()
-        .map(|mut seance| {
-            seance.reponses.sort_by_key(|(ordre, _)| *ordre);
-            let escalier = Escalier::rejouer(seance.reponses.iter().map(|(_, bonne)| *bonne));
+        .map(|seance| {
+            let escalier = Escalier::rejouer(seance.details.iter().map(|d| d.bonne));
             Bilan {
+                essais: seance.details.len(),
+                bonnes: seance.details.iter().filter(|d| d.bonne).count(),
+                seuil: escalier.seuil(),
                 seance: seance.id,
                 date: seance.date,
-                essais: seance.reponses.len(),
-                bonnes: seance.reponses.iter().filter(|(_, bonne)| *bonne).count(),
-                seuil: escalier.seuil(),
             }
         })
         .collect()
@@ -250,17 +218,6 @@ impl Progression {
     /// Premier seuil mesuré.
     pub fn depart(&self) -> Option<f64> {
         self.seuils.first().copied()
-    }
-}
-
-fn mediane(valeurs: &[f64]) -> Option<f64> {
-    let mut triees = valeurs.to_vec();
-    triees.sort_by(f64::total_cmp);
-    let n = triees.len();
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(triees[n / 2]),
-        _ => Some((triees[n / 2 - 1] + triees[n / 2]) / 2.0),
     }
 }
 

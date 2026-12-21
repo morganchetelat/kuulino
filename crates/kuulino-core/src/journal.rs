@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Version du format d'une ligne. À augmenter si un champ commun change de sens.
 pub const FORMAT: u32 = 1;
@@ -65,6 +65,59 @@ impl Journal {
         self.essais.push(essai);
         true
     }
+}
+
+/// Les essais d'une séance pour un exercice, lus depuis le journal.
+pub struct SeanceLue<D> {
+    pub id: String,
+    /// Date du premier essai.
+    pub date: String,
+    /// Détails des essais, dans l'ordre où ils ont été joués.
+    pub details: Vec<D>,
+}
+
+/// Les séances d'un exercice dans une version donnée, de la plus ancienne à la plus
+/// récente. Les essais aux détails illisibles sont ignorés.
+pub fn seances<D: DeserializeOwned>(
+    journal: &Journal,
+    exercice: &str,
+    version: u32,
+) -> Vec<SeanceLue<D>> {
+    let mut seances: Vec<SeanceLue<(u32, D)>> = Vec::new();
+    for essai in &journal.essais {
+        if essai.exercice != exercice || essai.version_exercice != version {
+            continue;
+        }
+        let Ok(details) = serde_json::from_value::<D>(essai.details.clone()) else {
+            continue;
+        };
+        let lu = (essai.ordre, details);
+        match seances.iter_mut().find(|s| s.id == essai.seance) {
+            Some(seance) => {
+                if essai.date < seance.date {
+                    seance.date.clone_from(&essai.date);
+                }
+                seance.details.push(lu);
+            }
+            None => seances.push(SeanceLue {
+                id: essai.seance.clone(),
+                date: essai.date.clone(),
+                details: vec![lu],
+            }),
+        }
+    }
+    seances.sort_by(|a, b| a.date.cmp(&b.date));
+    seances
+        .into_iter()
+        .map(|mut seance| {
+            seance.details.sort_by_key(|(ordre, _)| *ordre);
+            SeanceLue {
+                id: seance.id,
+                date: seance.date,
+                details: seance.details.into_iter().map(|(_, d)| d).collect(),
+            }
+        })
+        .collect()
 }
 
 /// Date UTC au format ISO 8601 à partir de millisecondes depuis 1970.
