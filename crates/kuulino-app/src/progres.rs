@@ -10,7 +10,7 @@ use gpui::{
 };
 use kuulino_exercices::haut_ou_bas::Progression;
 
-use super::{BORDURE, DISCRET, FOND, LUMINEUX, decimal};
+use crate::ui::{BORDURE, DISCRET, FOND, LUMINEUX, decimal};
 
 /// Rayon du cadran, en pixels. Les graduations vont de 50 cents (à gauche) à 1 cent,
 /// presque toute la plage de l'escalier : le seuil ne sort jamais du cadran.

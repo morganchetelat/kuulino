@@ -2797,6 +2797,7 @@ dependencies = [
  "kuulino-core",
  "kuulino-exercices",
  "log",
+ "serde",
  "serde_json",
  "uuid",
  "wasm-bindgen",

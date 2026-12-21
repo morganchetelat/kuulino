@@ -19,6 +19,11 @@ pub const ID: &str = "accord_juste";
 pub const VERSION: u32 = 1;
 /// Au-delà, l'accord bat nettement : environ 2 battements par seconde pour la sixte ré-si.
 pub const TOLERANCE_CENTS: f64 = 5.0;
+/// En dessous, la médiane des réglages d'une séance ne penche pas nettement d'un côté.
+const TENDANCE_NETTE_CENTS: f64 = 2.0;
+/// Rang de la note du doigt dans `Question::notes` et `Question::coup` : celle dont le
+/// curseur change la hauteur.
+pub const NOTE_DU_DOIGT: usize = 1;
 /// La note du doigt entre après la corde à vide, comme dans l'exercice au violoncelle.
 const ENTREE_S: f64 = 1.2;
 /// Durée d'un coup d'archet sur l'accord entier. Un accord tenu sans fin fatigue
@@ -33,7 +38,6 @@ const ETENDUE_CENTS: f64 = 100.0;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Intervalle {
     pub id: &'static str,
-    pub nom: &'static str,
     /// Rapport juste, note haute sur note basse.
     pub rapport: (u32, u32),
     /// Le même intervalle en tempérament égal.
@@ -42,7 +46,6 @@ pub struct Intervalle {
 
 pub const SIXTE_MAJEURE: Intervalle = Intervalle {
     id: "sixte_majeure",
-    nom: "sixte majeure",
     rapport: (5, 3),
     demi_tons: 9,
 };
@@ -116,8 +119,7 @@ impl Question {
     }
 
     /// La corde à vide, puis la note du doigt avec `decalage_cents`, le temps d'un coup
-    /// d'archet. La note haute est la seconde de la séquence, celle dont on change la
-    /// hauteur.
+    /// d'archet.
     pub fn notes(&self, decalage_cents: f64) -> [NoteJouee; 2] {
         self.archet(ENTREE_S, decalage_cents)
     }
@@ -142,10 +144,26 @@ impl Question {
             },
         ]
     }
+}
 
-    /// Délai avant d'entendre l'accord entier.
-    pub fn entree_s(&self) -> f64 {
-        ENTREE_S
+/// Où tombe un réglage par rapport à l'accord juste.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Justesse {
+    /// À `TOLERANCE_CENTS` près.
+    Juste,
+    TropHaut,
+    TropBas,
+}
+
+impl Justesse {
+    pub fn de(decalage_cents: f64) -> Self {
+        if decalage_cents.abs() <= TOLERANCE_CENTS {
+            Self::Juste
+        } else if decalage_cents > 0.0 {
+            Self::TropHaut
+        } else {
+            Self::TropBas
+        }
     }
 }
 
@@ -209,6 +227,13 @@ pub struct Bilan {
     pub tendance: f64,
 }
 
+impl Bilan {
+    /// La tendance, quand elle penche nettement vers le haut ou le bas.
+    pub fn tendance_nette(&self) -> Option<f64> {
+        (self.tendance.abs() >= TENDANCE_NETTE_CENTS).then_some(self.tendance)
+    }
+}
+
 /// Bilans des séances d'« Accord juste », de la plus ancienne à la plus récente.
 pub fn bilans(journal: &Journal) -> Vec<Bilan> {
     seances::<Details>(journal, ID, VERSION)
@@ -218,7 +243,10 @@ pub fn bilans(journal: &Journal) -> Vec<Bilan> {
             let absolues: Vec<f64> = erreurs.iter().map(|e| e.abs()).collect();
             Bilan {
                 essais: erreurs.len(),
-                justes: absolues.iter().filter(|&&e| e <= TOLERANCE_CENTS).count(),
+                justes: erreurs
+                    .iter()
+                    .filter(|&&e| Justesse::de(e) == Justesse::Juste)
+                    .count(),
                 erreur: mediane(&absolues).unwrap_or(0.0),
                 tendance: mediane(&erreurs).unwrap_or(0.0),
                 seance: seance.id,
@@ -244,7 +272,9 @@ mod tests {
             // 1200 × log2(5/3) = 884,36 cents, contre 900 en tempérament égal.
             assert!((cents(q.basse_hz, q.juste_hz) - 884.359).abs() < 1e-3);
             assert!((q.egal_cents() - 15.641).abs() < 1e-3);
-            let [basse, haute] = q.notes(q.depart_cents);
+            let notes = q.notes(q.depart_cents);
+            assert_eq!(notes[NOTE_DU_DOIGT].hz, q.haute_hz(q.depart_cents));
+            let [basse, haute] = notes;
             assert_eq!(basse.hz, q.basse_hz);
             assert!((cents(q.juste_hz, haute.hz) - q.depart_cents).abs() < 1e-9);
             assert!(haute.debut_s > 0.0, "la corde à vide d'abord");
@@ -299,5 +329,14 @@ mod tests {
         assert_eq!(bilan.justes, 3, "−3, 4,5 et 2 à 5 cents près");
         assert_eq!(bilan.erreur, 4.5, "médiane de 2, 3, 4,5, 8, 12");
         assert_eq!(bilan.tendance, 2.0, "médiane de −8, −3, 2, 4,5, 12");
+        assert_eq!(bilan.tendance_nette(), Some(2.0));
+    }
+
+    #[test]
+    fn la_justesse_tolere_5_cents_de_chaque_cote() {
+        assert_eq!(Justesse::de(-5.0), Justesse::Juste);
+        assert_eq!(Justesse::de(5.0), Justesse::Juste);
+        assert_eq!(Justesse::de(5.1), Justesse::TropHaut);
+        assert_eq!(Justesse::de(-5.1), Justesse::TropBas);
     }
 }

@@ -17,6 +17,7 @@ kuulino-audio.workspace = true
 kuulino-core.workspace = true
 kuulino-exercices.workspace = true
 log.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 web-time.workspace = true
 
