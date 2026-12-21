@@ -23,7 +23,7 @@ Deux exercices au casque, en séances de 10 minutes avec bilan et historique :
 | `crates/kuulino-core` | Hauteurs et cents, escalier, format du journal. Ne dépend ni de l'audio ni de l'interface. |
 | `crates/kuulino-exercices` | Un module par exercice : `haut_ou_bas`, `accord_juste`. |
 | `crates/kuulino-audio` | Lecture avec cpal d'échantillons d'harmonium (banque FluidR3 GM, licence MIT) dans une petite salle, notes placées à l'échantillon près, hauteur réglable pendant qu'une note sonne. |
-| `crates/kuulino-app` | Interface GPUI, déroulé de la séance, journal sur disque. |
+| `crates/kuulino-app` | Interface GPUI : le cadre commun (accueil, séance, pause, son, journal sur disque) et un module d'écrans par exercice. |
 
 Le journal est un fichier JSONL par appareil, dans `~/Library/Application Support/Kuulino/journal/` sur Mac et `~/.local/share/kuulino/journal/` sur Linux. La variable `KUULINO_DONNEES` désigne un autre dossier, pour essayer sans toucher au vrai journal. Dans le navigateur, l'historique reste en mémoire.
 

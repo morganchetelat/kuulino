@@ -33,7 +33,7 @@ Détails du style :
 
 Quatre étapes validées par Morgan, chacune avec un critère mesurable pour passer à la suivante :
 
-1. Haut ou bas : difficulté adaptative en escalier, timbre de violoncelle.
+1. Haut ou bas : difficulté adaptative en escalier. Timbre de violoncelle visé, harmonium pour l'instant (voir « Timbre » plus bas).
 2. Haut ou bas après une courte cadence qui pose la tonalité.
 3. Ses propres notes sur un bourdon : il juge, puis l'app vérifie et calcule un score de calibration.
 4. Intervalles chantés puis joués, avec la théorie par-dessus.
@@ -71,10 +71,10 @@ La première séance sert de mesure de départ : seuil haut ou bas, quelques int
 Deux couches, pour pouvoir ajouter théorie, exercices et rythme sans toucher au reste.
 
 - **Socle commun**, écrit une fois : moteur audio (jouer, écouter le micro, détecter la hauteur), stockage de la progression, planificateur de révisions, composants visuels.
-- **Exercices**, branchés sur le socle. Chacun respecte le même trait Rust : préparer une question, jouer le son, évaluer la réponse, renvoyer un score.
+- **Exercices**, branchés sur le socle. Chacun prépare une question, la fait jouer, évalue la réponse et écrit ses essais dans le journal.
 - **Contenu de théorie** (gammes, accords, intervalles) dans des fichiers de données, en TOML par exemple, pour en ajouter sans recompiler.
 
-Coder deux exercices concrets avant de figer le trait (haut ou bas, puis bourdon), et en tirer ce qu'ils ont vraiment en commun.
+Deux exercices existent, « Haut ou bas » et « Accord juste », sans trait Rust commun : l'app passe de l'un à l'autre par un simple `match`. Ce qu'ils partagent vraiment (l'horloge de la séance, le journal, le son, la pause) vit dans le cadre de l'app ; chaque exercice garde son état, ses touches et ses écrans dans son module. Le trait viendra avec un troisième exercice, s'il se répète assez.
 
 Règles du moteur audio :
 
@@ -94,7 +94,7 @@ Synchronisation entre Mac, iPad et iPhone : chaque appareil écrit son propre jo
 
 ## Prochaine étape
 
-« Haut ou bas » est jouable dans le navigateur et compile en natif Linux. Suite : le lancer sur Mac, puis le bourdon avec micro.
+« Haut ou bas » et « Accord juste » sont jouables dans le navigateur et sur Mac. Suite : le bourdon avec micro.
 
 « Accord juste » (20.12.2026) reprend un exercice du professeur : ré à vide, puis si au premier doigt sur la corde de la. La note du doigt part décalée de 10 à 40 cents et se règle au curseur ; l'erreur restante est mesurée par rapport à la sixte juste (5/3), pas au tempérament égal. Le curseur ne montre aucune graduation et sa position ne dit pas où est le juste. Après la réponse, on compare en direct sa version, l'accord juste et celui de l'accordeur. Sixtes sur do, sol et ré pour varier le registre. L'accord sonne par coups d'archet de 6 secondes, et non en bourdon tenu, trop fatigant : bouger le curseur relance un coup. Une pause (P) coupe le son et arrête le temps de la séance ; S coupe seulement le son.
 
@@ -102,14 +102,14 @@ Timbre (21.12.2026) : harmonium de la banque FluidR3 GM (licence MIT), dans une 
 
 - [x] Choisir la structure des crates : `kuulino-core`, `kuulino-exercices`, `kuulino-audio`, `kuulino-app` (voir le README)
 - [ ] Choisir la détection de hauteur et tester sur les graves du violoncelle
-- [x] Choisir le timbre de référence : harmonium pour l'instant (voir ci-dessous)
+- [x] Choisir le timbre de référence : harmonium pour l'instant (voir « Timbre » plus haut)
 - [ ] Définir le critère de passage d'une étape à la suivante
 - [x] Décider du format de stockage de la progression : JSONL, un fichier par appareil
 - [ ] Prévoir la calibration de latence pour le futur module de rythme
 
 ## Mesures
 
-Seuil « Haut ou bas » : la note la plus haute parmi deux notes de synthèse jouées l'une après l'autre, au casque.
+Seuil « Haut ou bas » : la note la plus haute parmi deux notes jouées l'une après l'autre, au casque. Les mesures ci-dessous datent des notes de synthèse, avant l'harmonium.
 
 | Date | Essais | Justes | Seuil | Remarque |
 | --- | --- | --- | --- | --- |
