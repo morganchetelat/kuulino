@@ -97,8 +97,8 @@ impl EnCours {
                  P : pause   Échap : terminer"
             }
             Etape::Revele { .. } => {
-                "R : ta version   J : juste   T : accordeur   S : silence   Entrée : suivant   P : pause   \
-                 Échap : terminer"
+                "R : ta version   J : sans frottement   T : accordeur   S : silence   \
+                 Entrée : suivant   P : pause   Échap : terminer"
             }
         }
     }
@@ -170,7 +170,7 @@ impl EnCours {
                 accord.corde
             )))
             .child(div().text_color(rgb(DISCRET)).child(format!(
-                "Monte ou descends le {} jusqu'à ce que l'accord ne batte plus.",
+                "Monte ou descends le {} jusqu'à ce que l'accord ne frotte plus.",
                 accord.haute
             )))
             .child(
@@ -462,7 +462,7 @@ fn revele_vue(
                 .flex()
                 .gap_3()
                 .child(choix("toi", "Ta version (R)", Version::Toi))
-                .child(choix("juste", "Juste (J)", Version::Juste))
+                .child(choix("juste", "Sans frottement (J)", Version::Juste))
                 .child(choix("accordeur", "Accordeur (T)", Version::Accordeur)),
         )
         .child(barre_seance([bouton_suivant(cx)], cx).pt_2())
@@ -546,7 +546,7 @@ pub fn carte_accueil(bilans: &[Bilan], cx: &mut Context<Kuulino>) -> Div {
     carte(
         Sorte::Accord.nom(),
         "La corde à vide, puis la note du doigt, fausse. Monte-la ou descends-la \
-         jusqu'à ce que l'accord ne batte plus.",
+         jusqu'à ce que l'accord ne frotte plus.",
     )
     .child(
         div()

@@ -16,7 +16,7 @@ App perso d'apprentissage de la musique : entraînement de l'oreille (d'abord la
 Deux exercices au casque, en séances de 10 minutes avec bilan et historique :
 
 - « Haut ou bas » : laquelle de deux notes proches est la plus haute, difficulté en escalier.
-- « Accord juste » : une corde à vide, puis une note jouée au doigt, fausse, à régler au curseur jusqu'à ce que la sixte majeure ne batte plus. L'app mesure l'écart restant à l'accord juste (rapport 5/3) et fait entendre l'accord de l'accordeur, 15,6 cents plus haut.
+- « Accord juste » : une corde à vide, puis une note jouée au doigt, fausse, à régler au curseur jusqu'à ce que la sixte majeure ne frotte plus (on parle aussi de battements). L'app mesure l'écart restant à l'accord juste (rapport 5/3) et fait entendre l'accord de l'accordeur, 15,6 cents plus haut.
 
 | Crate | Rôle |
 | --- | --- |
