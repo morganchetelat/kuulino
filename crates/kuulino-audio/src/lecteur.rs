@@ -145,7 +145,7 @@ struct Voix {
     pas: f64,
 }
 
-pub struct Synthe {
+pub struct Lecteur {
     taux: f64,
     echantillons: Vec<Echantillon>,
     voix: [Voix; VOIX],
@@ -157,7 +157,7 @@ pub struct Synthe {
     salle: Option<[Salle; 2]>,
 }
 
-impl Synthe {
+impl Lecteur {
     pub fn new(taux: f64) -> Self {
         Self::construire(taux, true)
     }
@@ -288,10 +288,10 @@ mod tests {
     use super::*;
 
     /// Rend `trames` échantillons mono, sans salle, en tampons de 256 comme un vrai callback.
-    fn rendre(synthe: &mut Synthe, trames: usize) -> Vec<f32> {
+    fn rendre(lecteur: &mut Lecteur, trames: usize) -> Vec<f32> {
         let mut sortie = vec![0.0; trames];
         for tampon in sortie.chunks_mut(256) {
-            synthe.remplir(tampon, 1);
+            lecteur.remplir(tampon, 1);
         }
         sortie
     }
@@ -327,16 +327,16 @@ mod tests {
     #[test]
     fn la_note_commence_et_finit_a_l_echantillon_prevu() {
         for taux in [44_100.0, 48_000.0] {
-            let mut synthe = Synthe::construire(taux, false);
+            let mut lecteur = Lecteur::construire(taux, false);
             // Début au milieu d'un tampon, pour vérifier qu'il ne s'aligne pas dessus.
-            synthe.commande(Commande::Note {
+            lecteur.commande(Commande::Note {
                 debut: 1000,
                 fin: 20_000,
                 hz: 220.0,
                 touche: touche(220.0),
                 rang: 0,
             });
-            let sortie = rendre(&mut synthe, 22_000);
+            let sortie = rendre(&mut lecteur, 22_000);
             assert!(sortie[..=1000].iter().all(|&s| s == 0.0), "à {taux} Hz");
             assert!(sortie[20_000..].iter().all(|&s| s == 0.0), "à {taux} Hz");
             assert!(
@@ -353,15 +353,15 @@ mod tests {
     fn la_hauteur_est_celle_demandee() {
         for taux in [44_100.0, 48_000.0] {
             for hz in [65.41, 146.83, 244.72, 330.0, 392.0] {
-                let mut synthe = Synthe::construire(taux, false);
-                synthe.commande(Commande::Note {
+                let mut lecteur = Lecteur::construire(taux, false);
+                lecteur.commande(Commande::Note {
                     debut: 0,
                     fin: 100_000,
                     hz,
                     touche: touche(hz),
                     rang: 0,
                 });
-                let sortie = rendre(&mut synthe, 60_000);
+                let sortie = rendre(&mut lecteur, 60_000);
                 let mesure = frequence(&sortie, 20_000, hz, taux);
                 assert!(
                     cents(hz, mesure).abs() < 0.2,
@@ -375,24 +375,24 @@ mod tests {
     #[test]
     fn la_hauteur_change_en_cours_de_note() {
         let taux = 48_000.0;
-        let mut synthe = Synthe::construire(taux, false);
-        synthe.commande(Commande::Note {
+        let mut lecteur = Lecteur::construire(taux, false);
+        lecteur.commande(Commande::Note {
             debut: 0,
             fin: 200_000,
             hz: 244.72,
             touche: touche(244.72),
             rang: 1,
         });
-        rendre(&mut synthe, 1_024);
-        synthe.commande(Commande::Hauteur { rang: 0, hz: 250.0 });
-        let avant = rendre(&mut synthe, 40_000);
+        rendre(&mut lecteur, 1_024);
+        lecteur.commande(Commande::Hauteur { rang: 0, hz: 250.0 });
+        let avant = rendre(&mut lecteur, 40_000);
         let mesure = frequence(&avant, 20_000, 244.72, taux);
         assert!(
             cents(244.72, mesure).abs() < 0.2,
             "l'autre rang ne la touche pas"
         );
-        synthe.commande(Commande::Hauteur { rang: 1, hz: 246.0 });
-        let apres = rendre(&mut synthe, 40_000);
+        lecteur.commande(Commande::Hauteur { rang: 1, hz: 246.0 });
+        let apres = rendre(&mut lecteur, 40_000);
         // Sans clic : pas de saut d'un échantillon au suivant plus grand qu'en régime tenu.
         let saut = |x: &[f32]| {
             x.windows(2)
@@ -409,24 +409,24 @@ mod tests {
 
     #[test]
     fn le_silence_coupe_avec_un_fondu() {
-        let mut synthe = Synthe::construire(48_000.0, false);
-        synthe.commande(Commande::Note {
+        let mut lecteur = Lecteur::construire(48_000.0, false);
+        lecteur.commande(Commande::Note {
             debut: 0,
             fin: 48_000,
             hz: 220.0,
             touche: touche(220.0),
             rang: 0,
         });
-        synthe.commande(Commande::Note {
+        lecteur.commande(Commande::Note {
             debut: 30_000,
             fin: 40_000,
             hz: 330.0,
             touche: touche(330.0),
             rang: 1,
         });
-        rendre(&mut synthe, 9_984);
-        synthe.commande(Commande::Silence);
-        let sortie = rendre(&mut synthe, 38_016);
+        rendre(&mut lecteur, 9_984);
+        lecteur.commande(Commande::Silence);
+        let sortie = rendre(&mut lecteur, 38_016);
         let relache = (RELACHE_S * 48_000.0) as usize;
         assert!(
             sortie[..relache / 2].iter().any(|s| s.abs() > 0.01),

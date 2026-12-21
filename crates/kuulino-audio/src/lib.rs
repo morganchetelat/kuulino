@@ -5,8 +5,8 @@
 //! L'interface lui envoie des commandes par une file sans verrou (rtrb), datées en
 //! échantillons sur l'horloge du flux.
 
+mod lecteur;
 mod salle;
-mod synthe;
 
 use std::{
     sync::{
@@ -19,7 +19,7 @@ use std::{
 use anyhow::{Context as _, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
-use synthe::{Commande, Synthe, touche};
+use lecteur::{Commande, Lecteur, touche};
 
 /// Identifiant du timbre, gardé dans le journal avec chaque essai.
 pub const TIMBRE: &str = "harmonium_fluidr3_1";
@@ -54,19 +54,19 @@ impl Moteur {
         let config = sortie.default_output_config()?.config();
         let taux = config.sample_rate as f64;
         let canaux = config.channels as usize;
-        let (file, mut lecteur) = rtrb::RingBuffer::new(CAPACITE);
+        let (file, mut recepteur) = rtrb::RingBuffer::new(CAPACITE);
         let horloge = Arc::new(AtomicU64::new(0));
         let horloge_callback = horloge.clone();
-        let mut synthe = Synthe::new(taux);
+        let mut lecteur = Lecteur::new(taux);
 
         let flux = sortie.build_output_stream::<f32, _, _>(
             config,
             move |tampon, _| {
-                while let Ok(commande) = lecteur.pop() {
-                    synthe.commande(commande);
+                while let Ok(commande) = recepteur.pop() {
+                    lecteur.commande(commande);
                 }
-                synthe.remplir(tampon, canaux);
-                horloge_callback.store(synthe.trame(), Ordering::Release);
+                lecteur.remplir(tampon, canaux);
+                horloge_callback.store(lecteur.trame(), Ordering::Release);
             },
             |erreur| log::error!("sortie audio : {erreur}"),
             None,
