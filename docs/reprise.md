@@ -4,6 +4,8 @@ Dec 13, 2026 · @Morgan Chételat
 
 ## Objectif
 
+Depuis le 23.12.2026, Kuulino s'utilise surtout au casque, sans violoncelle en main. Elle a deux buts : affiner l'oreille et apprendre la théorie de la musique. Le rythme et la création viennent ensuite. Ces compétences doivent servir au violoncelle, à la batterie et à la composition dans Ableton. Le micro n'est pas prioritaire. Le texte ci-dessous est le point de départ du projet.
+
 Une app perso pour entraîner l'oreille relative au violoncelle : repérer une note fausse, savoir si elle est trop haute ou trop basse, entendre la note suivante avant de la jouer. Elle doit ensuite accueillir la théorie (gammes, accords) et le rythme.
 
 Point de départ : Morgan sent à peu près les fausses notes en jouant, mais doute à la fois de la détection et de la direction. Le frein principal est la confiance, donc l'app mesure et montre quand il a raison.
@@ -13,7 +15,7 @@ Point de départ : Morgan sent à peu près les fausses notes en jouant, mais do
 | Sujet | Décision |
 | --- | --- |
 | Langage | Rust, pour un moteur audio précis et performant |
-| Interface | GPUI |
+| Interface | GPUI, avec les composants de GPUI Kit (23.12.2026) |
 | Plateformes | Mac d'abord, puis iPad et iPhone. Linux et navigateur (WebAssembly) pour développer et tester dans un Orb avec AmpCode |
 | Style | Base plate et dense façon Ableton Live, avec un ou deux instruments de mesure « analogiques » |
 | Contenu | Parcours guidé fondé sur la recherche, extensible ensuite |
@@ -33,7 +35,7 @@ Détails du style :
 
 Quatre étapes validées par Morgan, chacune avec un critère mesurable pour passer à la suivante :
 
-1. Haut ou bas : difficulté adaptative en escalier. Timbre de violoncelle visé, harmonium pour l'instant (voir « Timbre » plus bas).
+1. Haut ou bas : difficulté adaptative en escalier. Timbre de violoncelle visé ; pour l'instant piano, guitare, piano électrique ou harmonium au choix (voir « Instruments » plus bas).
 2. Haut ou bas après une courte cadence qui pose la tonalité.
 3. Ses propres notes sur un bourdon : il juge, puis l'app vérifie et calcule un score de calibration.
 4. Intervalles chantés puis joués, avec la théorie par-dessus.
@@ -74,7 +76,7 @@ Deux couches, pour pouvoir ajouter théorie, exercices et rythme sans toucher au
 - **Exercices**, branchés sur le socle. Chacun prépare une question, la fait jouer, évalue la réponse et écrit ses essais dans le journal.
 - **Contenu de théorie** (gammes, accords, intervalles) dans des fichiers de données, en TOML par exemple, pour en ajouter sans recompiler.
 
-Deux exercices existent, « Haut ou bas » et « Accord juste », sans trait Rust commun : l'app passe de l'un à l'autre par un simple `match`. Ce qu'ils partagent vraiment (l'horloge de la séance, le journal, le son, la pause) vit dans le cadre de l'app ; chaque exercice garde son état, ses touches et ses écrans dans son module. Le trait viendra avec un troisième exercice, s'il se répète assez.
+Trois exercices existent, « Haut ou bas », « Accord juste » et « Intervalles », sans trait Rust commun : l'app passe de l'un à l'autre par un simple `match`. Ce qu'ils partagent vraiment (l'horloge de la séance, le journal, le son, la pause) vit dans le cadre de l'app ; chaque exercice garde son état, ses touches et ses écrans dans son module. Avec trois exercices, ces `match` se répètent dans `main.rs` : un trait est à envisager avant le quatrième.
 
 Règles du moteur audio :
 
@@ -94,15 +96,21 @@ Synchronisation entre Mac, iPad et iPhone : chaque appareil écrit son propre jo
 
 ## Prochaine étape
 
-« Haut ou bas » et « Accord juste » sont jouables dans le navigateur et sur Mac. Suite : le bourdon avec micro.
+Les trois exercices sont jouables dans le navigateur. Suite proposée : le rythme, puis les accords. Le bourdon avec micro attend.
+
+« Intervalles » (23.12.2026) : deux notes en montant, en tempérament égal, depuis une note basse qui change à chaque question. Les intervalles s'ouvrent un par un, des plus faciles à distinguer aux plus proches, et ceux qu'on rate reviennent plus souvent. Le parcours se recalcule depuis le journal. Pas encore d'intervalles en descendant ni joués ensemble.
+
+Instruments (23.12.2026) : « Haut ou bas » et « Intervalles » se jouent au piano, à la guitare, au piano électrique ou à l'harmonium. « Accord juste » garde l'harmonium, le seul son tenu. Le seuil de « Haut ou bas » se suit par instrument : comparer le piano à l'harmonium ferait passer un changement de son pour un progrès.
+
+Enchaînement (23.12.2026) : dans « Haut ou bas » et « Intervalles », une bonne réponse amène seule la question suivante, sauf si un nouvel intervalle vient de s'ouvrir. Couper le son (S) ou réécouter (R) après la réponse arrête cet enchaînement ; Entrée passe à la suite.
 
 « Accord juste » (20.12.2026) reprend un exercice du professeur : ré à vide, puis si au premier doigt sur la corde de la. La note du doigt part décalée de 10 à 40 cents et se règle au curseur ; l'erreur restante est mesurée par rapport à la sixte juste (5/3), pas au tempérament égal. Le curseur ne montre aucune graduation et sa position ne dit pas où est le juste. Après la réponse, on compare en direct sa version, l'accord juste et celui de l'accordeur. Sixtes sur do, sol et ré pour varier le registre. L'accord sonne par coups d'archet de 6 secondes, et non en bourdon tenu, trop fatigant : bouger le curseur relance un coup. Une pause (P) coupe le son et arrête le temps de la séance ; S coupe seulement le son.
 
-Timbre (21.12.2026) : harmonium de la banque FluidR3 GM (licence MIT), dans une petite salle, pour les deux exercices. Morgan trouvait les synthèses fatigantes. Les autres sons ont été écartés après mesure : les violoncelles des banques MIDI ont un vibrato enregistré de ±10 cents, qui laisse une pulsation de timbre même redressé ; les notes sans vibrato d'Iowa durent 1,5 s et il faut les allonger par raccords audibles ; celles du Philharmonia durent moins d'une seconde ; les orgues et les cors des banques libres pulsent de 15 à 50 % ; la clarinette bat à peine sur la sixte, faute de 3e harmonique sur le si ; la resynthèse du violoncelle d'Iowa sonnait synthétique et désagréable. Chaque échantillon d'harmonium boucle sur quelques périodes, donc le son tenu est parfaitement stable ; la boucle compte un nombre entier de trames, ce qui décale sa hauteur de quelques cents, et le moteur la calcule à partir de la longueur de boucle. Piste ouverte : enregistrer le violoncelle de Morgan, sans vibrato, en notes longues.
+Timbre (21.12.2026) : harmonium de la banque FluidR3 GM (licence MIT), dans une petite salle, pour les deux exercices d'alors ; depuis le 23.12.2026, « Haut ou bas » a aussi d'autres instruments. Morgan trouvait les synthèses fatigantes. Les autres sons ont été écartés après mesure : les violoncelles des banques MIDI ont un vibrato enregistré de ±10 cents, qui laisse une pulsation de timbre même redressé ; les notes sans vibrato d'Iowa durent 1,5 s et il faut les allonger par raccords audibles ; celles du Philharmonia durent moins d'une seconde ; les orgues et les cors des banques libres pulsent de 15 à 50 % ; la clarinette bat à peine sur la sixte, faute de 3e harmonique sur le si ; la resynthèse du violoncelle d'Iowa sonnait synthétique et désagréable. Chaque échantillon d'harmonium boucle sur quelques périodes, donc le son tenu est parfaitement stable ; la boucle compte un nombre entier de trames, ce qui décale sa hauteur de quelques cents, et le moteur la calcule à partir de la longueur de boucle. Piste ouverte : enregistrer le violoncelle de Morgan, sans vibrato, en notes longues.
 
 - [x] Choisir la structure des crates : `kuulino-core`, `kuulino-exercices`, `kuulino-audio`, `kuulino-app` (voir le README)
 - [ ] Choisir la détection de hauteur et tester sur les graves du violoncelle
-- [x] Choisir le timbre de référence : harmonium pour l'instant (voir « Timbre » plus haut)
+- [x] Choisir le timbre de référence : harmonium pour « Accord juste », instrument au choix ailleurs (voir « Instruments » et « Timbre » plus haut)
 - [ ] Définir le critère de passage d'une étape à la suivante
 - [x] Décider du format de stockage de la progression : JSONL, un fichier par appareil
 - [ ] Prévoir la calibration de latence pour le futur module de rythme

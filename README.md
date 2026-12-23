@@ -1,6 +1,6 @@
 # Kuulino
 
-App perso d'apprentissage de la musique : entraînement de l'oreille (d'abord la justesse au violoncelle), puis théorie et rythme.
+App perso d'apprentissage de la musique, à utiliser au casque, sans instrument : affiner l'oreille et apprendre la théorie, puis le rythme et la création. Elle sert autant au violoncelle qu'à la batterie et à la composition.
 
 - **Langage** : Rust
 - **Interface** : GPUI et GPUI Kit
@@ -13,15 +13,16 @@ App perso d'apprentissage de la musique : entraînement de l'oreille (d'abord la
 
 ## État
 
-Deux exercices au casque, en séances de 10 minutes avec bilan et historique :
+Trois exercices au casque, en séances de 10 minutes avec bilan et historique :
 
 - « Haut ou bas » : laquelle de deux notes proches est la plus haute, difficulté en escalier.
 - « Accord juste » : une corde à vide, puis une note jouée au doigt, fausse, à régler au curseur jusqu'à ce que la sixte majeure ne frotte plus (on parle aussi de battements). L'app mesure l'écart restant à l'accord juste (rapport 5/3) et fait entendre l'accord de l'accordeur, 15,6 cents plus haut.
+- « Intervalles » : deux notes, leur intervalle à nommer. La réponse s'affiche sur un clavier avec un peu de théorie. On commence avec trois intervalles, et un nouveau s'ouvre à 10 bonnes réponses sur les 12 dernières.
 
 | Crate | Rôle |
 | --- | --- |
 | `crates/kuulino-core` | Hauteurs et cents, escalier, format du journal. Ne dépend ni de l'audio ni de l'interface. |
-| `crates/kuulino-exercices` | Un module par exercice : `haut_ou_bas`, `accord_juste`. |
+| `crates/kuulino-exercices` | Un module par exercice : `haut_ou_bas`, `accord_juste`, `intervalles`. |
 | `crates/kuulino-audio` | Lecture avec cpal d'échantillons de piano (Salamander, Alexander Holm, CC-BY 3.0), de guitare, de piano électrique et d'harmonium (FluidR3 GM, MIT) dans une petite salle, notes placées à l'échantillon près, hauteur réglable pendant qu'une note sonne. |
 | `crates/kuulino-app` | Interface GPUI, avec les composants de [GPUI Kit](https://gpui-kit.com) : le cadre commun (accueil, séance, pause, son, journal sur disque) et un module d'écrans par exercice. |
 
