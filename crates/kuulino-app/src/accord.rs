@@ -7,24 +7,28 @@ use gpui::{
     Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, div, prelude::*,
     px, rgb,
 };
-use kuulino_audio::TIMBRE;
+use kuulino_audio::Instrument;
 use kuulino_exercices::accord_juste::{
     AccordJuste, Bilan, Details, ID, Justesse, NOTE_DU_DOIGT, Question, VERSION,
 };
 use web_time::Instant;
 
 use crate::{
-    Ecran, Exercice, Kuulino, Sorte, barre_seance, bouton_reecouter, bouton_suivant, progres,
+    Ecran, Exercice, Kuulino, Sorte, bouton_reecouter, bouton_suivant, boutons_bilan,
+    corde::frottement,
+    progres,
     seance::Seance,
     son::Son,
     ui::{
-        BORDURE, BOUTON, CHAUD, DISCRET, FROID, LARGEUR_COURBE_CARTE, LUMINEUX, PANNEAU, TEXTE,
-        bouton, carte, date_courte, decimal, signe, statistique,
+        BORDURE, CHAUD, DISCRET, FROID, LARGEUR_COURBE_CARTE, LUMINEUX, PANNEAU, TEXTE, TRAIT,
+        bouton, bouton_principal, carte, choisi, date_courte, decimal, signe, statistique,
     },
 };
 
-const HAUTEUR_CURSEUR: f32 = 240.;
-const HAUTEUR_DOIGT: f32 = 16.;
+/// Le seul instrument dont les notes tiennent : sans son tenu, rien ne frotte.
+const INSTRUMENT: Instrument = Instrument::Harmonium;
+const HAUTEUR_CURSEUR: f32 = 260.;
+const HAUTEUR_DOIGT: f32 = 24.;
 /// Largeur de la règle de la réponse, de −50 à +50 cents.
 const LARGEUR_REGLE: f32 = 560.;
 const REGLE_CENTS: f64 = 50.;
@@ -87,20 +91,7 @@ impl EnCours {
             Etape::Revele { .. } => seance.essais,
             Etape::Ajuste { .. } => seance.essais + 1,
         };
-        format!("Accord {numero} · {}", seance.temps())
-    }
-
-    pub fn aide(&self) -> &'static str {
-        match self.etape {
-            Etape::Ajuste { .. } => {
-                "↑ ↓ ou glisser : régler   Entrée : c'est juste   R : réécouter   S : silence   \
-                 P : pause   Échap : terminer"
-            }
-            Etape::Revele { .. } => {
-                "R : ta version   J : sans frottement   T : accordeur   S : silence   \
-                 Entrée : suivant   P : pause   Échap : terminer"
-            }
-        }
+        format!("Accord {numero}")
     }
 
     pub fn vue(&self, cx: &mut Context<Kuulino>) -> Div {
@@ -125,12 +116,12 @@ impl EnCours {
         let curseur = div()
             .id("curseur")
             .relative()
-            .w(px(72.))
+            .w(px(96.))
             .h(px(HAUTEUR_CURSEUR))
-            .rounded_lg()
+            .rounded(px(20.))
             .bg(rgb(PANNEAU))
             .border_2()
-            .border_color(rgb(BORDURE))
+            .border_color(rgb(if tenu { TRAIT } else { BORDURE }))
             .cursor_ns_resize()
             .on_mouse_down(
                 MouseButton::Left,
@@ -142,20 +133,20 @@ impl EnCours {
             .child(
                 div()
                     .absolute()
-                    .left(px(34.))
+                    .left(px(45.))
                     .top_0()
-                    .w(px(1.5))
+                    .w(px(2.))
                     .h_full()
-                    .bg(rgb(BORDURE)),
+                    .bg(rgb(TRAIT)),
             )
             .child(
                 div()
                     .absolute()
-                    .left(px(6.))
+                    .left(px(10.))
                     .top(px(doigt_top))
-                    .w(px(56.))
+                    .w(px(72.))
                     .h(px(HAUTEUR_DOIGT))
-                    .rounded_md()
+                    .rounded_full()
                     .bg(rgb(if tenu { LUMINEUX } else { TEXTE })),
             );
         div()
@@ -163,15 +154,17 @@ impl EnCours {
             .flex_col()
             .items_center()
             .gap_4()
-            .child(div().text_size(px(20.)).child(format!(
+            .child(
+                div()
+                    .text_size(px(28.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Glisse jusqu'à ce que ça ne frotte plus"),
+            )
+            .child(div().text_color(rgb(DISCRET)).child(format!(
                 "{} à vide, puis {} sur la corde de {}",
                 majuscule(accord.basse),
                 accord.haute,
                 accord.corde
-            )))
-            .child(div().text_color(rgb(DISCRET)).child(format!(
-                "Monte ou descends le {} jusqu'à ce que l'accord ne frotte plus.",
-                accord.haute
             )))
             .child(
                 div()
@@ -185,14 +178,20 @@ impl EnCours {
                     .child(curseur)
                     .child("plus bas"),
             )
-            .child(barre_seance(
-                [
-                    bouton("valider", "C'est juste (Entrée)")
-                        .on_click(cx.listener(|this, _, _, cx| this.accord_valider(cx))),
-                    bouton_reecouter(cx),
-                ],
-                cx,
-            ))
+            .child(
+                div()
+                    .pt_1()
+                    .flex()
+                    .gap_3()
+                    .child(bouton_reecouter(cx))
+                    .child(bouton_principal(
+                        "valider",
+                        "C'est juste",
+                        "Entrée",
+                        cx,
+                        |this, cx| this.accord_valider(cx),
+                    )),
+            )
     }
 }
 
@@ -217,7 +216,7 @@ fn sonner(son: &mut Son, question: &Question, decalage: f64) {
     if son.sonne_encore(FIN_DE_COUP) {
         son.changer_hauteur(NOTE_DU_DOIGT, question.haute_hz(decalage));
     } else {
-        son.jouer(&question.coup(decalage));
+        son.jouer(INSTRUMENT, &question.coup(decalage));
     }
 }
 
@@ -237,7 +236,7 @@ impl Kuulino {
             return;
         };
         let notes = question.notes(*decalage);
-        if self.son.jouer(&notes).is_none() {
+        if self.son.jouer(INSTRUMENT, &notes).is_none() {
             cx.notify();
             return;
         }
@@ -375,7 +374,7 @@ impl Kuulino {
             juste_hz: question.juste_hz,
             depart_cents: question.depart_cents,
             reponse_cents: decalage,
-            timbre: TIMBRE.into(),
+            timbre: INSTRUMENT.timbre().into(),
             temps_reponse_ms: (maintenant - depuis).as_millis() as u32,
             ecoutes: seance.ecoutes,
         };
@@ -427,13 +426,18 @@ fn revele_vue(
         Justesse::TropBas => "Trop bas",
     };
     let egal = question.egal_cents();
-    let choix = |id: &'static str, texte: &'static str, version: Version| {
-        let actif = ecoute == version;
-        bouton(id, texte)
-            .border_2()
-            .border_color(rgb(if actif { LUMINEUX } else { BOUTON }))
-            .on_click(cx.listener(move |this, _, _, cx| this.comparer(version, cx)))
-    };
+    let mut choix =
+        |id: &'static str, texte: &'static str, touche: &'static str, version: Version| {
+            bouton(id, texte, touche, cx, move |this, cx| {
+                this.comparer(version, cx)
+            })
+            .map(|b| choisi(b, ecoute == version))
+        };
+    let versions = [
+        choix("toi", "Ta version", "R", Version::Toi),
+        choix("juste", "Sans frottement", "J", Version::Juste),
+        choix("accordeur", "Accordeur", "T", Version::Accordeur),
+    ];
     div()
         .flex()
         .flex_col()
@@ -441,13 +445,14 @@ fn revele_vue(
         .gap_3()
         .child(
             div()
-                .text_size(px(20.))
+                .text_size(px(32.))
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(couleur))
                 .child(verdict),
         )
         .child(
             div()
-                .text_size(px(56.))
+                .text_size(px(24.))
                 .text_color(rgb(couleur))
                 .child(format!("{} cents", signe(decalage))),
         )
@@ -457,15 +462,8 @@ fn revele_vue(
             decimal(egal, 1)
         )))
         .child(div().py_4().child(regle(decalage, egal)))
-        .child(
-            div()
-                .flex()
-                .gap_3()
-                .child(choix("toi", "Ta version (R)", Version::Toi))
-                .child(choix("juste", "Sans frottement (J)", Version::Juste))
-                .child(choix("accordeur", "Accordeur (T)", Version::Accordeur)),
-        )
-        .child(barre_seance([bouton_suivant(cx)], cx).pt_2())
+        .child(div().flex().gap_3().children(versions))
+        .child(div().pt_3().child(bouton_suivant(cx)))
 }
 
 pub fn bilan_vue(bilans: &[Bilan], bilan: &Bilan, cx: &mut Context<Kuulino>) -> Div {
@@ -526,43 +524,32 @@ pub fn bilan_vue(bilans: &[Bilan], bilan: &Bilan, cx: &mut Context<Kuulino>) -> 
                      l'autre moitié plus loin.",
                 ),
         )
-        .child(
-            bouton("nouvelle", "Nouvelle séance")
-                .on_click(cx.listener(|this, _, _, cx| this.commencer(Sorte::Accord, cx))),
-        )
+        .child(boutons_bilan(Sorte::Accord, cx))
 }
 
 /// La carte de l'accueil, avec l'écart médian des séances passées.
 pub fn carte_accueil(bilans: &[Bilan], cx: &mut Context<Kuulino>) -> Div {
     let resume = match (bilans.first(), bilans.last()) {
         (Some(premier), Some(dernier)) if bilans.len() > 1 => format!(
-            "Ton écart médian : {} cents, contre {} à ta première séance.",
+            "Écart médian : {} cents, contre {} au début.",
             decimal(dernier.erreur, 1),
             decimal(premier.erreur, 1)
         ),
         (_, Some(dernier)) => format!("Ton écart médian : {} cents.", decimal(dernier.erreur, 1)),
-        _ => "Aucune séance enregistrée pour l'instant.".into(),
+        _ => "Règle une note jusqu'à ce que l'accord soit lisse.".into(),
     };
-    carte(
-        Sorte::Accord.nom(),
-        "La corde à vide, puis la note du doigt, fausse. Monte-la ou descends-la \
-         jusqu'à ce que l'accord ne frotte plus.",
-    )
-    .child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .flex_1()
-            .child(div().text_sm().child(resume))
-            .when(bilans.len() > 1, |d| {
-                d.child(courbe(bilans, LARGEUR_COURBE_CARTE, 56.))
-            }),
-    )
-    .child(
-        bouton("commencer-accord", "Commencer · 10 min (2)")
-            .on_click(cx.listener(|this, _, _, cx| this.commencer(Sorte::Accord, cx))),
-    )
+    let dessin = div().h(px(110.)).map(|d| match bilans.len() > 1 {
+        true => d.child(courbe(bilans, LARGEUR_COURBE_CARTE, 84.)),
+        false => d.py_4().child(frottement(rgb(LUMINEUX))),
+    });
+    carte(dessin, Sorte::Accord.nom())
+        .child(div().flex_1().text_color(rgb(DISCRET)).child(resume))
+        .child(
+            bouton_principal("commencer-accord", "Commencer", "2", cx, |this, cx| {
+                this.commencer(Sorte::Accord, cx)
+            })
+            .mt_2(),
+        )
 }
 
 fn courbe(bilans: &[Bilan], largeur: f32, hauteur: f32) -> Div {
@@ -623,7 +610,7 @@ fn regle(decalage: f64, egal: f64) -> Div {
                 .top(px(LIGNE))
                 .w_full()
                 .h(px(1.))
-                .bg(rgb(BORDURE)),
+                .bg(rgb(TRAIT)),
         )
         .child(repere(0., 28., LUMINEUX, "juste"))
         .child(repere(egal, 16., DISCRET, "accordeur"))

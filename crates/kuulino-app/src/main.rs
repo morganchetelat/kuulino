@@ -4,6 +4,7 @@
 //! aux séances. Chaque exercice a son module, avec son état, ses touches et ses écrans.
 
 mod accord;
+mod corde;
 mod haut_ou_bas;
 mod progres;
 mod seance;
@@ -15,14 +16,22 @@ use std::borrow::Cow;
 
 use gpui::{
     App, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton, MouseMoveEvent,
-    SharedString, Stateful, TitlebarOptions, Window, WindowOptions, div, prelude::*, px, rgb,
+    SharedString, TitlebarOptions, Window, WindowOptions, div, prelude::*, px, rgb,
 };
+use gpui_kit::{
+    assets::IconName,
+    component::{Sizable as _, button::Button, progress::Progress},
+};
+use kuulino_audio::Instrument;
+use kuulino_core::hauteur::midi_hz;
 use kuulino_exercices::{accord_juste, haut_ou_bas as hob};
 
 use seance::{Carnet, Seance, maintenant_ms};
 use son::Son;
 use stockage::Stockage;
-use ui::{CHAUD, DISCRET, FOND, PANNEAU, TEXTE, bouton};
+use ui::{
+    CHAUD, DISCRET, FOND, Icones, TEXTE, au_clic, bouton, bouton_icone, bouton_principal, choisi,
+};
 
 #[derive(Clone, Copy)]
 enum Sorte {
@@ -55,6 +64,8 @@ struct Kuulino {
     focus: FocusHandle,
     carnet: Carnet,
     son: Son,
+    /// L'instrument des exercices dont les notes n'ont pas besoin de tenir.
+    instrument: Instrument,
     avertissement: Option<SharedString>,
     /// Bilans des séances, recalculés à l'ouverture et à chaque fin de séance.
     bilans: Vec<hob::Bilan>,
@@ -71,9 +82,19 @@ impl Kuulino {
             bilans_accord: accord_juste::bilans(&journal),
             carnet: Carnet::new(stockage, journal),
             son: Son::default(),
+            instrument: Instrument::Piano,
             avertissement: avertissement.map(Into::into),
             ecran: Ecran::Accueil,
         }
+    }
+
+    /// Change d'instrument et en fait entendre un accord, depuis le ré à vide.
+    fn choisir_instrument(&mut self, instrument: Instrument, cx: &mut Context<Self>) {
+        self.instrument = instrument;
+        if self.son.ouvrir() {
+            self.son.arpege(instrument, midi_hz(50));
+        }
+        cx.notify();
     }
 
     fn commencer(&mut self, sorte: Sorte, cx: &mut Context<Self>) {
@@ -149,9 +170,13 @@ impl Kuulino {
         cx.notify();
     }
 
-    /// Coupe le son en cours sans arrêter la séance. Réécouter ou régler le relance.
+    /// Coupe le son en cours sans arrêter la séance. Réécouter, régler ou passer à la suite
+    /// le relance.
     fn couper_son(&mut self, cx: &mut Context<Self>) {
         self.son.couper();
+        if let Ecran::Seance(_, Exercice::HautOuBas(courant)) = &mut self.ecran {
+            courant.faire_silence();
+        }
         cx.notify();
     }
 
@@ -193,12 +218,16 @@ impl Kuulino {
         cx.notify();
     }
 
-    fn touche(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn touche(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
         // Cmd-1 ou Ctrl-R sont des raccourcis du système, pas des réponses.
         if event.keystroke.modifiers.modified() {
             return;
         }
         let touche = event.keystroke.key.as_str();
+        // Un bouton atteint avec Tab reçoit lui-même Entrée et Espace.
+        if matches!(touche, "enter" | "space") && !self.focus.is_focused(window) {
+            return;
+        }
         let en_pause = self.en_pause();
         match (&self.ecran, touche) {
             (Ecran::Seance(..), "p") => self.basculer_pause(cx),
@@ -231,67 +260,156 @@ impl Kuulino {
         cx.stop_propagation();
     }
 
-    fn entete(&self) -> Div {
-        let (sorte, progression) = match &self.ecran {
-            Ecran::Accueil => (None, None),
-            Ecran::Seance(seance, Exercice::HautOuBas(courant)) => {
-                (Some(Sorte::HautOuBas), Some(courant.entete(seance)))
-            }
-            Ecran::Seance(seance, Exercice::Accord(courant)) => {
-                (Some(Sorte::Accord), Some(courant.entete(seance)))
-            }
-            Ecran::BilanHautOuBas(_) => (Some(Sorte::HautOuBas), None),
-            Ecran::BilanAccord(_) => (Some(Sorte::Accord), None),
+    /// L'en-tête d'une séance : quitter, le temps qui passe, couper le son et la pause.
+    fn entete(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let Ecran::Seance(seance, exercice) = &self.ecran else {
+            return None;
         };
-        let progression = progression.map(|p| match self.en_pause() {
-            true => p + " · en pause",
-            false => p,
-        });
-        div()
-            .flex()
-            .justify_between()
-            .px_6()
-            .py_3()
-            .bg(rgb(PANNEAU))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Kuulino"))
-                    .children(sorte.map(|s| div().text_color(rgb(DISCRET)).child(s.nom()))),
-            )
-            .children(progression.map(|p| div().text_color(rgb(DISCRET)).child(p)))
+        let (sorte, detail) = match exercice {
+            Exercice::HautOuBas(courant) => (Sorte::HautOuBas, courant.entete(seance)),
+            Exercice::Accord(courant) => (Sorte::Accord, courant.entete(seance)),
+        };
+        let (icone_pause, nom_pause) = match seance.en_pause() {
+            true => (IconName::Play, "Reprendre (P)"),
+            false => (IconName::Pause, "Pause (P)"),
+        };
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .px_4()
+                .py_3()
+                .child(bouton_icone(
+                    "terminer",
+                    IconName::X,
+                    "Terminer (Échap)",
+                    cx,
+                    |this, cx| this.terminer(cx),
+                ))
+                .child(
+                    div()
+                        .w(px(220.))
+                        .flex()
+                        .flex_col()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(sorte.nom()))
+                        .child(div().text_sm().text_color(rgb(DISCRET)).child(detail)),
+                )
+                .child(
+                    Progress::new("temps")
+                        .flex_1()
+                        .small()
+                        .value(seance.avancement())
+                        .accessibility_label("Temps de la séance"),
+                )
+                .child(
+                    div()
+                        .w(px(112.))
+                        .text_right()
+                        .text_sm()
+                        .text_color(rgb(DISCRET))
+                        .child(seance.temps()),
+                )
+                .child(bouton_icone(
+                    "silence",
+                    IconName::VolumeOff,
+                    "Couper le son (S)",
+                    cx,
+                    |this, cx| this.couper_son(cx),
+                ))
+                .child(bouton_icone(
+                    "pause",
+                    icone_pause,
+                    nom_pause,
+                    cx,
+                    |this, cx| this.basculer_pause(cx),
+                )),
+        )
     }
 
+    /// Ce qui ne va pas, et l'avertissement du stockage sur l'accueil seulement.
     fn pied(&self) -> Div {
-        let aide = match &self.ecran {
-            _ if self.en_pause() => "P : reprendre   Échap : terminer",
-            Ecran::Accueil => "1 : haut ou bas   2 : accord juste",
-            Ecran::BilanHautOuBas(_) | Ecran::BilanAccord(_) => {
-                "Entrée : nouvelle séance   Échap : accueil"
-            }
-            Ecran::Seance(_, Exercice::HautOuBas(courant)) => courant.aide(),
-            Ecran::Seance(_, Exercice::Accord(courant)) => courant.aide(),
+        let erreurs = [&self.carnet.erreur, &self.son.erreur];
+        let avertissement = match &self.ecran {
+            Ecran::Accueil => self.avertissement.clone(),
+            _ => None,
         };
         div()
             .flex()
             .flex_col()
+            .items_center()
             .gap_1()
             .px_6()
-            .py_3()
+            .pb_4()
             .text_sm()
             .children(
-                [&self.carnet.erreur, &self.son.erreur]
+                erreurs
                     .into_iter()
                     .flatten()
                     .map(|e| div().text_color(rgb(CHAUD)).child(e.clone())),
             )
-            .children(
-                self.avertissement
-                    .clone()
-                    .map(|a| div().text_color(rgb(DISCRET)).child(a)),
+            .children(avertissement.map(|a| div().text_color(rgb(DISCRET)).child(a)))
+    }
+
+    fn accueil_vue(&self, cx: &mut Context<Self>) -> Div {
+        let instruments = Instrument::TOUS.map(|instrument| {
+            let (nom, icone) = match instrument {
+                Instrument::Piano => ("Piano", IconName::Piano),
+                Instrument::Guitare => ("Guitare", IconName::Guitar),
+                Instrument::Rhodes => ("Piano électrique", IconName::KeyboardMusic),
+                Instrument::Harmonium => ("Harmonium", IconName::Wind),
+            };
+            Button::new(nom)
+                .label(nom)
+                .icon(icone)
+                .h(px(40.))
+                .px_4()
+                .map(|b| choisi(b, instrument == self.instrument))
+                .on_click(au_clic(cx, move |this, cx| {
+                    this.choisir_instrument(instrument, cx)
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(32.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("On affine ton oreille ?"),
+                    )
+                    .child(
+                        div()
+                            .text_color(rgb(DISCRET))
+                            .child("Dix minutes au casque, sans instrument."),
+                    ),
             )
-            .child(div().text_color(rgb(DISCRET)).child(aide))
+            .child(
+                div()
+                    .flex()
+                    .gap_6()
+                    .child(haut_ou_bas::carte_accueil(&self.bilans, cx))
+                    .child(accord::carte_accueil(&self.bilans_accord, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .pr_2()
+                            .text_color(rgb(DISCRET))
+                            .child("Son de « Haut ou bas »"),
+                    )
+                    .children(instruments),
+            )
     }
 
     fn pause_vue(&self, cx: &mut Context<Self>) -> Div {
@@ -312,60 +430,51 @@ impl Kuulino {
                     .child("Le son est coupé et le temps de la séance est arrêté."),
             )
             .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .pt_2()
-                    .child(
-                        bouton("reprendre", "Reprendre (P)")
-                            .on_click(cx.listener(|this, _, _, cx| this.basculer_pause(cx))),
-                    )
-                    .child(bouton_terminer(cx)),
+                bouton_principal("reprendre", "Reprendre", "P", cx, |this, cx| {
+                    this.basculer_pause(cx)
+                })
+                .mt_2(),
             )
     }
 }
 
-/// Les boutons d'une séance : ceux de l'écran, puis silence, pause et terminer.
-fn barre_seance(
-    boutons: impl IntoIterator<Item = Stateful<Div>>,
-    cx: &mut Context<Kuulino>,
-) -> Div {
+fn bouton_reecouter(cx: &mut Context<Kuulino>) -> Button {
+    bouton("reecouter", "Réécouter", "R", cx, |this, cx| {
+        this.reecouter(cx)
+    })
+    .icon(IconName::RotateCcw)
+}
+
+fn bouton_suivant(cx: &mut Context<Kuulino>) -> Button {
+    bouton_principal("suivant", "Suivant", "Entrée", cx, |this, cx| {
+        this.continuer(cx)
+    })
+}
+
+/// Sous un bilan : revenir à l'accueil ou repartir pour une séance.
+fn boutons_bilan(sorte: Sorte, cx: &mut Context<Kuulino>) -> Div {
     div()
+        .pt_3()
         .flex()
         .gap_3()
-        .children(boutons)
-        .child(
-            bouton("silence", "Silence (S)")
-                .on_click(cx.listener(|this, _, _, cx| this.couper_son(cx))),
-        )
-        .child(
-            bouton("pause", "Pause (P)")
-                .on_click(cx.listener(|this, _, _, cx| this.basculer_pause(cx))),
-        )
-        .child(bouton_terminer(cx))
-}
-
-fn bouton_terminer(cx: &mut Context<Kuulino>) -> Stateful<Div> {
-    bouton("terminer", "Terminer (Échap)").on_click(cx.listener(|this, _, _, cx| this.terminer(cx)))
-}
-
-fn bouton_reecouter(cx: &mut Context<Kuulino>) -> Stateful<Div> {
-    bouton("reecouter", "Réécouter (R)").on_click(cx.listener(|this, _, _, cx| this.reecouter(cx)))
-}
-
-fn bouton_suivant(cx: &mut Context<Kuulino>) -> Stateful<Div> {
-    bouton("suivant", "Suivant (Entrée)").on_click(cx.listener(|this, _, _, cx| this.continuer(cx)))
+        .child(bouton("accueil", "Accueil", "Échap", cx, |this, cx| {
+            this.ecran = Ecran::Accueil;
+            cx.notify();
+        }))
+        .child(bouton_principal(
+            "nouvelle",
+            "Nouvelle séance",
+            "Entrée",
+            cx,
+            move |this, cx| this.commencer(sorte, cx),
+        ))
 }
 
 impl Render for Kuulino {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let contenu = match &self.ecran {
             _ if self.en_pause() => self.pause_vue(cx),
-            Ecran::Accueil => div()
-                .flex()
-                .gap_6()
-                .child(haut_ou_bas::carte_accueil(&self.bilans, cx))
-                .child(accord::carte_accueil(&self.bilans_accord, cx)),
+            Ecran::Accueil => self.accueil_vue(cx),
             Ecran::Seance(_, Exercice::HautOuBas(courant)) => courant.vue(cx),
             Ecran::Seance(_, Exercice::Accord(courant)) => courant.vue(cx),
             Ecran::BilanHautOuBas(bilan) => haut_ou_bas::bilan_vue(&self.bilans, bilan, cx),
@@ -373,7 +482,11 @@ impl Render for Kuulino {
         };
         div()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.touche(event, cx)))
+            .on_key_down(
+                cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    this.touche(event, window, cx)
+                }),
+            )
             // Le curseur d'« Accord juste » suit le pointeur partout dans la fenêtre tant que
             // le bouton est tenu.
             .on_mouse_move(
@@ -389,7 +502,7 @@ impl Render for Kuulino {
             .bg(rgb(FOND))
             .text_color(rgb(TEXTE))
             .font_family("IBM Plex Sans")
-            .child(self.entete())
+            .children(self.entete(cx))
             .child(
                 div()
                     .flex_1()
@@ -397,7 +510,8 @@ impl Render for Kuulino {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .p_8()
+                    .px_8()
+                    .py_4()
                     .child(contenu),
             )
             .child(self.pied())
@@ -415,6 +529,8 @@ fn open(cx: &mut App) {
     {
         log::error!("polices : {erreur:#}");
     }
+    gpui_kit::init(cx);
+    ui::appliquer_theme(cx);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some("Kuulino".into()),
@@ -423,15 +539,20 @@ fn open(cx: &mut App) {
         #[cfg(not(target_family = "wasm"))]
         window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
             None,
-            gpui::size(px(920.), px(640.)),
+            gpui::size(px(960.), px(700.)),
             cx,
         ))),
         ..Default::default()
     };
-    cx.open_window(options, |window, cx| {
+    gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
+            // Quand le bouton qui avait le focus disparaît, les touches reviennent à la fenêtre.
+            cx.on_focus_lost(window, |this: &mut Kuulino, window, cx| {
+                this.focus.focus(window, cx)
+            })
+            .detach();
             Kuulino::new(focus)
         })
     })
@@ -448,12 +569,14 @@ fn open(cx: &mut App) {
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
-    gpui_platform::application().run(open);
+    gpui_platform::application().with_assets(Icones).run(open);
 }
 
 #[cfg(target_family = "wasm")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn start() {
     gpui_platform::web_init();
-    gpui_platform::single_threaded_web().run(open);
+    gpui_platform::single_threaded_web()
+        .with_assets(Icones)
+        .run(open);
 }

@@ -65,6 +65,11 @@ impl Seance {
         }
     }
 
+    /// Part de la séance écoulée, en pour cent.
+    pub fn avancement(&self) -> f32 {
+        (100. * self.ecoule().as_secs_f32() / DUREE.as_secs_f32()).min(100.)
+    }
+
     /// « 3 min sur 10 ».
     pub fn temps(&self) -> String {
         let minutes = self.ecoule().as_secs() / 60;

@@ -21,8 +21,31 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use lecteur::{Commande, Lecteur, touche};
 
-/// Identifiant du timbre, gardé dans le journal avec chaque essai.
-pub const TIMBRE: &str = "harmonium_fluidr3_1";
+/// L'instrument qui joue une séquence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instrument {
+    Piano,
+    Guitare,
+    /// Piano électrique.
+    Rhodes,
+    /// Le seul dont les notes tiennent : il en faut un pour entendre un accord frotter.
+    Harmonium,
+}
+
+impl Instrument {
+    pub const TOUS: [Self; 4] = [Self::Piano, Self::Guitare, Self::Rhodes, Self::Harmonium];
+
+    /// Identifiant du timbre, gardé dans le journal avec chaque essai.
+    pub fn timbre(self) -> &'static str {
+        match self {
+            Self::Piano => "piano_salamander_1",
+            Self::Guitare => "guitare_fluidr3_1",
+            Self::Rhodes => "rhodes_fluidr3_1",
+            Self::Harmonium => "harmonium_fluidr3_1",
+        }
+    }
+}
+
 /// Délai entre l'envoi d'une séquence et sa première note. Il doit dépasser la durée d'un
 /// tampon audio pour que toutes les notes arrivent à temps.
 const MARGE_S: f64 = 0.12;
@@ -80,9 +103,14 @@ impl Moteur {
         })
     }
 
-    /// Coupe ce qui joue encore, puis joue la séquence. Renvoie le délai jusqu'à la fin de
-    /// sa dernière note.
-    pub fn jouer(&mut self, notes: &[Note]) -> Result<Duration> {
+    /// Coupe ce qui joue encore, puis joue la séquence à `volume` (1 pour le niveau normal).
+    /// Renvoie le délai jusqu'à la fin de sa dernière note.
+    pub fn jouer(
+        &mut self,
+        instrument: Instrument,
+        volume: f64,
+        notes: &[Note],
+    ) -> Result<Duration> {
         if self.file.slots() < notes.len() + 1 {
             return Err(anyhow!("file audio pleine"));
         }
@@ -91,9 +119,11 @@ impl Moteur {
         for ((rang, note), touche) in notes.iter().enumerate().zip(touches(notes)) {
             let debut = depart + self.trames(note.debut_s);
             self.envoyer(Commande::Note {
+                instrument,
                 debut,
                 fin: debut + self.trames(note.duree_s),
                 hz: note.hz,
+                volume,
                 touche,
                 rang,
             });

@@ -24,6 +24,20 @@ pub struct NoteJouee {
     pub duree_s: f64,
 }
 
+/// Un accord majeur égrené en montant depuis `hz`, en rapports justes.
+pub fn arpege(hz: f64) -> [NoteJouee; 4] {
+    let mut debut_s = 0.0;
+    [1.0, 5.0 / 4.0, 3.0 / 2.0, 2.0].map(|rapport| {
+        let note = NoteJouee {
+            hz: hz * rapport,
+            debut_s,
+            duree_s: 1.0 - debut_s,
+        };
+        debut_s += 0.09;
+        note
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

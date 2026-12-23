@@ -1,0 +1,5 @@
+Salamander Grand Piano (Yamaha C5), par Alexander Holm.
+Licence Creative Commons Attribution 3.0 : http://creativecommons.org/licenses/by/3.0/
+Source : https://github.com/Tonejs/audio/tree/master/salamander (version MP3 de Tone.js).
+Modifications : notes la 2, ré dièse 3, la 3, ré dièse 4, la 4 et ré dièse 5, coupées à
+2,2 secondes avec un fondu, ramenées au même niveau, en PCM 16 bits à 32 kHz.

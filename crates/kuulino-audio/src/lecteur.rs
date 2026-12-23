@@ -1,112 +1,176 @@
-//! Lecture d'échantillons d'harmonium, sans allocation : un nombre fixe de voix, des notes
+//! Lecture d'échantillons d'instruments, sans allocation : un nombre fixe de voix, des notes
 //! datées en échantillons, puis une petite salle.
 //!
-//! Chaque échantillon est l'attaque d'une anche suivie d'une boucle de quelques périodes.
-//! Le son tenu est donc parfaitement stable, sans vibrato ni trémolo, qui brouilleraient
-//! la hauteur et les battements.
+//! L'harmonium est l'attaque d'une anche suivie d'une boucle de quelques périodes. Le son
+//! tenu est donc parfaitement stable, sans vibrato ni trémolo, qui brouilleraient la hauteur
+//! et les battements. Les autres instruments sont joués une fois et s'éteignent d'eux-mêmes.
 
-use crate::salle::Salle;
+use crate::{Instrument, salle::Salle};
 
-const VOIX: usize = 8;
+const VOIX: usize = 16;
 /// Juste assez pour éviter un clic : l'échantillon apporte sa propre attaque d'anche.
-const ATTAQUE_S: f64 = 0.02;
+const ATTAQUE_TENUE_S: f64 = 0.02;
+/// Une corde frappée ou pincée perdrait son attaque dans un fondu plus long.
+const ATTAQUE_FRAPPEE_S: f64 = 0.002;
 const RELACHE_S: f64 = 0.3;
 const VOLUME: f64 = 0.35;
+/// Ramène les notes frappées ou pincées au niveau de l'harmonium, enregistré plus fort.
+const GAIN_FRAPPE: f64 = 2.2;
 /// Part de la salle dans le mélange.
 const SALLE: f64 = 0.22;
 
 /// Rang donné aux notes qui ne doivent plus changer de hauteur.
 const SANS_RANG: usize = usize::MAX;
 
-/// Un échantillon stéréo de l'harmonium (« Reed Organ ») de la banque FluidR3 GM, de Frank
-/// Wen, sous licence MIT (voir `assets/harmonium/LICENCE`). PCM 16 bits, gauche et droite
-/// entrelacés.
+/// Un échantillon, en PCM 16 bits. L'origine et la licence de chaque instrument sont dans
+/// `assets/<instrument>/LICENCE`.
 struct Fichier {
+    instrument: Instrument,
     octets: &'static [u8],
+    /// En stéréo, gauche et droite sont entrelacées.
+    canaux: usize,
     taux: f64,
-    /// Boucle jouée tant que la note tient, en trames, fin exclue.
-    boucle: (usize, usize),
-    /// Note MIDI enregistrée.
-    racine: u8,
+    son: Son,
     /// Notes MIDI jouées avec cet échantillon.
     touches: (u8, u8),
 }
 
-const FICHIERS: [Fichier; 4] = [
+enum Son {
+    /// Boucle jouée tant que la note tient, en trames, fin exclue, et note MIDI enregistrée.
+    Boucle(usize, usize, u8),
+    /// Joué une fois jusqu'au bout. Hauteur perçue, en Hz, mesurée sur 20 périodes : elle
+    /// suit les harmoniques un peu étirés des cordes, pas le seul fondamental.
+    Frappe(f64),
+}
+
+const fn harmonium(
+    octets: &'static [u8],
+    taux: f64,
+    boucle: (usize, usize),
+    racine: u8,
+    touches: (u8, u8),
+) -> Fichier {
     Fichier {
-        octets: include_bytes!("../assets/harmonium/54.raw"),
-        taux: 26000.0,
-        boucle: (3092, 3373),
-        racine: 54,
-        touches: (0, 54),
-    },
+        instrument: Instrument::Harmonium,
+        octets,
+        canaux: 2,
+        taux,
+        son: Son::Boucle(boucle.0, boucle.1, racine),
+        touches,
+    }
+}
+
+const fn frappe(
+    instrument: Instrument,
+    octets: &'static [u8],
+    canaux: usize,
+    hz: f64,
+    touches: (u8, u8),
+) -> Fichier {
     Fichier {
-        octets: include_bytes!("../assets/harmonium/60.raw"),
-        taux: 24000.0,
-        boucle: (1970, 2062),
-        racine: 60,
-        touches: (55, 60),
-    },
-    Fichier {
-        octets: include_bytes!("../assets/harmonium/66.raw"),
-        taux: 38000.0,
-        boucle: (3011, 3216),
-        racine: 66,
-        touches: (61, 66),
-    },
-    Fichier {
-        octets: include_bytes!("../assets/harmonium/72.raw"),
-        taux: 40000.0,
-        boucle: (2831, 3137),
-        racine: 72,
-        touches: (67, 127),
-    },
+        instrument,
+        octets,
+        canaux,
+        taux: 32000.0,
+        son: Son::Frappe(hz),
+        touches,
+    }
+}
+
+macro_rules! octets {
+    ($fichier:literal) => {
+        include_bytes!(concat!("../assets/", $fichier, ".raw"))
+    };
+}
+
+#[rustfmt::skip]
+const FICHIERS: [Fichier; 22] = [
+    harmonium(octets!("harmonium/54"), 26000.0, (3092, 3373), 54, (0, 54)),
+    harmonium(octets!("harmonium/60"), 24000.0, (1970, 2062), 60, (55, 60)),
+    harmonium(octets!("harmonium/66"), 38000.0, (3011, 3216), 66, (61, 66)),
+    harmonium(octets!("harmonium/72"), 40000.0, (2831, 3137), 72, (67, 127)),
+    frappe(Instrument::Piano, octets!("piano/45"), 2, 109.956, (0, 48)),
+    frappe(Instrument::Piano, octets!("piano/51"), 2, 155.362, (49, 54)),
+    frappe(Instrument::Piano, octets!("piano/57"), 2, 220.145, (55, 60)),
+    frappe(Instrument::Piano, octets!("piano/63"), 2, 311.675, (61, 66)),
+    frappe(Instrument::Piano, octets!("piano/69"), 2, 440.890, (67, 72)),
+    frappe(Instrument::Piano, octets!("piano/75"), 2, 623.591, (73, 127)),
+    frappe(Instrument::Guitare, octets!("guitare/45"), 1, 110.071, (0, 48)),
+    frappe(Instrument::Guitare, octets!("guitare/51"), 1, 155.574, (49, 54)),
+    frappe(Instrument::Guitare, octets!("guitare/57"), 1, 219.920, (55, 60)),
+    frappe(Instrument::Guitare, octets!("guitare/63"), 1, 310.890, (61, 66)),
+    frappe(Instrument::Guitare, octets!("guitare/69"), 1, 439.847, (67, 72)),
+    frappe(Instrument::Guitare, octets!("guitare/75"), 1, 622.039, (73, 127)),
+    frappe(Instrument::Rhodes, octets!("rhodes/45"), 1, 110.078, (0, 48)),
+    frappe(Instrument::Rhodes, octets!("rhodes/51"), 1, 155.355, (49, 54)),
+    frappe(Instrument::Rhodes, octets!("rhodes/57"), 1, 220.302, (55, 60)),
+    frappe(Instrument::Rhodes, octets!("rhodes/63"), 1, 311.631, (61, 66)),
+    frappe(Instrument::Rhodes, octets!("rhodes/69"), 1, 439.756, (67, 72)),
+    frappe(Instrument::Rhodes, octets!("rhodes/75"), 1, 622.056, (73, 127)),
 ];
 
 struct Echantillon {
+    instrument: Instrument,
     gauche: Vec<f64>,
     droite: Vec<f64>,
     taux: f64,
-    boucle: (usize, usize),
-    /// Hauteur réelle du son bouclé. La boucle compte un nombre entier de trames : sa
-    /// hauteur s'écarte de la note enregistrée de quelques cents (5 pour le do 4).
+    boucle: Option<(usize, usize)>,
+    /// Hauteur réelle du son. Une boucle compte un nombre entier de trames : sa hauteur
+    /// s'écarte de la note enregistrée de quelques cents (5 pour le do 4).
     hz: f64,
     touches: (u8, u8),
 }
 
 impl Echantillon {
     fn charger(fichier: &Fichier) -> Self {
+        let (boucle, hz, gain) = match fichier.son {
+            Son::Boucle(debut, fin, racine) => {
+                let longueur = (fin - debut) as f64;
+                let nominal = 440.0 * 2f64.powf((f64::from(racine) - 69.0) / 12.0);
+                let periodes = (longueur * nominal / fichier.taux).round().max(1.0);
+                let hz = fichier.taux * periodes / longueur;
+                (Some((debut, fin)), hz, 1.0)
+            }
+            Son::Frappe(hz) => (None, hz, GAIN_FRAPPE),
+        };
         let valeurs: Vec<f64> = fichier
             .octets
             .as_chunks::<2>()
             .0
             .iter()
-            .map(|&o| f64::from(i16::from_le_bytes(o)) / 32768.0)
+            .map(|&o| gain * f64::from(i16::from_le_bytes(o)) / 32768.0)
             .collect();
-        let (debut, fin) = fichier.boucle;
-        let longueur = (fin - debut) as f64;
-        let nominal = 440.0 * 2f64.powf((f64::from(fichier.racine) - 69.0) / 12.0);
-        let periodes = (longueur * nominal / fichier.taux).round().max(1.0);
+        let canal = |rang: usize| -> Vec<f64> {
+            valeurs
+                .iter()
+                .skip(rang)
+                .step_by(fichier.canaux)
+                .copied()
+                .collect()
+        };
         Self {
-            gauche: valeurs.iter().step_by(2).copied().collect(),
-            droite: valeurs.iter().skip(1).step_by(2).copied().collect(),
+            instrument: fichier.instrument,
+            gauche: canal(0),
+            droite: canal(fichier.canaux - 1),
             taux: fichier.taux,
-            boucle: fichier.boucle,
-            hz: fichier.taux * periodes / longueur,
+            boucle,
+            hz,
             touches: fichier.touches,
         }
     }
 
     /// Valeur gauche et droite à la position `pos`, en trames, par interpolation cubique
-    /// (Catmull-Rom) qui suit la boucle.
+    /// (Catmull-Rom) qui suit la boucle. Une note frappée est muette passé sa fin.
     fn lire(&self, pos: f64) -> (f64, f64) {
         let i = pos as usize;
         let f = pos - i as f64;
-        let (debut, fin) = self.boucle;
-        let indice = |j: usize| if j >= fin { j - (fin - debut) } else { j };
+        let indice = |j: usize| match self.boucle {
+            Some((debut, fin)) if j >= fin => j - (fin - debut),
+            _ => j,
+        };
         let k = [i.saturating_sub(1), i, indice(i + 1), indice(i + 2)];
         let cubique = |x: &[f64]| {
-            let (p0, p1, p2, p3) = (x[k[0]], x[k[1]], x[k[2]], x[k[3]]);
+            let [p0, p1, p2, p3] = k.map(|j| x.get(j).copied().unwrap_or(0.0));
             p1 + 0.5
                 * f
                 * (p2 - p0
@@ -120,9 +184,11 @@ pub enum Commande {
     /// Note de l'échantillon `debut` (inclus) à `fin` (exclu). `rang` est sa place dans la
     /// séquence, pour changer sa hauteur ensuite.
     Note {
+        instrument: Instrument,
         debut: u64,
         fin: u64,
         hz: f64,
+        volume: f64,
         /// Note MIDI, éventuellement fractionnaire, qui choisit l'échantillon.
         touche: f64,
         rang: usize,
@@ -139,6 +205,7 @@ struct Voix {
     debut: u64,
     fin: u64,
     rang: usize,
+    volume: f64,
     echantillon: usize,
     /// Position dans l'échantillon, en trames, et avance par échantillon de sortie.
     pos: f64,
@@ -150,7 +217,6 @@ pub struct Lecteur {
     echantillons: Vec<Echantillon>,
     voix: [Voix; VOIX],
     trame: u64,
-    attaque: f64,
     relache: f64,
     /// Une salle par oreille, aux retards légèrement différents. Absente dans les tests
     /// qui mesurent les notes elles-mêmes.
@@ -168,7 +234,6 @@ impl Lecteur {
             echantillons: FICHIERS.iter().map(Echantillon::charger).collect(),
             voix: [Voix::default(); VOIX],
             trame: 0,
-            attaque: ATTAQUE_S * taux,
             relache: RELACHE_S * taux,
             salle: salle.then(|| [Salle::new(taux, 0), Salle::new(taux, 23)]),
         }
@@ -182,9 +247,11 @@ impl Lecteur {
     pub fn commande(&mut self, commande: Commande) {
         match commande {
             Commande::Note {
+                instrument,
                 debut,
                 fin,
                 hz,
+                volume,
                 touche,
                 rang,
             } => {
@@ -192,7 +259,9 @@ impl Lecteur {
                 let echantillon = self
                     .echantillons
                     .iter()
-                    .position(|e| (e.touches.0..=e.touches.1).contains(&touche))
+                    .position(|e| {
+                        e.instrument == instrument && (e.touches.0..=e.touches.1).contains(&touche)
+                    })
                     .unwrap_or(0);
                 // Faute de voix libre, la note est perdue plutôt que d'en couper une.
                 let Some(voix) = self.voix.iter_mut().find(|v| !v.active) else {
@@ -203,6 +272,7 @@ impl Lecteur {
                     debut,
                     fin,
                     rang,
+                    volume,
                     echantillon,
                     ..Voix::default()
                 };
@@ -240,16 +310,22 @@ impl Lecteur {
                 if t < voix.debut {
                     continue;
                 }
-                let enveloppe = ((t - voix.debut) as f64 / self.attaque)
+                let echantillon = &self.echantillons[voix.echantillon];
+                let attaque_s = match echantillon.boucle {
+                    Some(_) => ATTAQUE_TENUE_S,
+                    None => ATTAQUE_FRAPPEE_S,
+                };
+                let enveloppe = ((t - voix.debut) as f64 / (attaque_s * self.taux))
                     .min((voix.fin - t) as f64 / self.relache)
                     .min(1.0);
-                let echantillon = &self.echantillons[voix.echantillon];
+                let enveloppe = enveloppe * voix.volume;
                 let (vg, vd) = echantillon.lire(voix.pos);
                 g += enveloppe * vg;
                 d += enveloppe * vd;
                 voix.pos += voix.pas;
-                let (debut, fin) = echantillon.boucle;
-                if voix.pos >= fin as f64 {
+                if let Some((debut, fin)) = echantillon.boucle
+                    && voix.pos >= fin as f64
+                {
                     voix.pos -= (fin - debut) as f64;
                 }
             }
@@ -330,9 +406,11 @@ mod tests {
             let mut lecteur = Lecteur::construire(taux, false);
             // Début au milieu d'un tampon, pour vérifier qu'il ne s'aligne pas dessus.
             lecteur.commande(Commande::Note {
+                instrument: Instrument::Harmonium,
                 debut: 1000,
                 fin: 20_000,
                 hz: 220.0,
+                volume: 1.0,
                 touche: touche(220.0),
                 rang: 0,
             });
@@ -346,29 +424,58 @@ mod tests {
         }
     }
 
-    /// La hauteur jouée est celle demandée, à 0,2 cent près, dans chaque échantillon. Le
-    /// si de la sixte juste sur ré tombe dans l'échantillon dont la boucle est 5 cents
-    /// sous sa note enregistrée.
+    /// La hauteur jouée est celle demandée, dans chaque échantillon de chaque instrument :
+    /// à 0,2 cent près pour l'harmonium, qui sert à entendre les battements, et à 4 cents
+    /// près pour les notes qui s'éteignent, dont la hauteur bouge un peu d'elle-même.
+    /// Le si de la sixte juste sur ré tombe dans l'échantillon d'harmonium dont la boucle
+    /// est 5 cents sous sa note enregistrée.
     #[test]
     fn la_hauteur_est_celle_demandee() {
-        for taux in [44_100.0, 48_000.0] {
-            for hz in [65.41, 146.83, 244.72, 330.0, 392.0] {
-                let mut lecteur = Lecteur::construire(taux, false);
-                lecteur.commande(Commande::Note {
-                    debut: 0,
-                    fin: 100_000,
-                    hz,
-                    touche: touche(hz),
-                    rang: 0,
-                });
-                let sortie = rendre(&mut lecteur, 60_000);
-                let mesure = frequence(&sortie, 20_000, hz, taux);
-                assert!(
-                    cents(hz, mesure).abs() < 0.2,
-                    "{hz} Hz à {taux} : {mesure:.3} Hz"
-                );
+        for instrument in Instrument::TOUS {
+            let tolerance = match instrument {
+                Instrument::Harmonium => 0.2,
+                _ => 4.0,
+            };
+            for taux in [44_100.0, 48_000.0] {
+                for hz in [98.0, 146.83, 244.72, 330.0, 392.0, 622.25] {
+                    let mut lecteur = Lecteur::construire(taux, false);
+                    lecteur.commande(Commande::Note {
+                        instrument,
+                        debut: 0,
+                        fin: 100_000,
+                        hz,
+                        volume: 1.0,
+                        touche: touche(hz),
+                        rang: 0,
+                    });
+                    let sortie = rendre(&mut lecteur, 60_000);
+                    let mesure = frequence(&sortie, 20_000, hz, taux);
+                    assert!(
+                        cents(hz, mesure).abs() < tolerance,
+                        "{instrument:?}, {hz} Hz à {taux} : {mesure:.3} Hz"
+                    );
+                }
             }
         }
+    }
+
+    /// Une note demandée plus longue que l'enregistrement se tait, sans lire au-delà.
+    #[test]
+    fn une_note_frappee_s_eteint_d_elle_meme() {
+        let taux = 48_000.0;
+        let mut lecteur = Lecteur::construire(taux, false);
+        lecteur.commande(Commande::Note {
+            instrument: Instrument::Piano,
+            debut: 0,
+            fin: 10 * taux as u64,
+            hz: 220.0,
+            volume: 1.0,
+            touche: touche(220.0),
+            rang: 0,
+        });
+        let sortie = rendre(&mut lecteur, 4 * taux as usize);
+        assert!(sortie[..4_800].iter().any(|s| s.abs() > 0.05));
+        assert!(sortie[3 * taux as usize..].iter().all(|&s| s == 0.0));
     }
 
     /// Seule la note du rang visé change de hauteur, sans s'arrêter ni cliquer.
@@ -377,9 +484,11 @@ mod tests {
         let taux = 48_000.0;
         let mut lecteur = Lecteur::construire(taux, false);
         lecteur.commande(Commande::Note {
+            instrument: Instrument::Harmonium,
             debut: 0,
             fin: 200_000,
             hz: 244.72,
+            volume: 1.0,
             touche: touche(244.72),
             rang: 1,
         });
@@ -411,16 +520,20 @@ mod tests {
     fn le_silence_coupe_avec_un_fondu() {
         let mut lecteur = Lecteur::construire(48_000.0, false);
         lecteur.commande(Commande::Note {
+            instrument: Instrument::Harmonium,
             debut: 0,
             fin: 48_000,
             hz: 220.0,
+            volume: 1.0,
             touche: touche(220.0),
             rang: 0,
         });
         lecteur.commande(Commande::Note {
+            instrument: Instrument::Harmonium,
             debut: 30_000,
             fin: 40_000,
             hz: 330.0,
+            volume: 1.0,
             touche: touche(330.0),
             rang: 1,
         });

@@ -10,7 +10,7 @@ use gpui::{
 };
 use kuulino_exercices::haut_ou_bas::Progression;
 
-use crate::ui::{BORDURE, DISCRET, FOND, LUMINEUX, decimal};
+use crate::ui::{BORDURE, DISCRET, LUMINEUX, PANNEAU, TRAIT, decimal};
 
 /// Rayon du cadran, en pixels. Les graduations vont de 50 cents (à gauche) à 1 cent,
 /// presque toute la plage de l'escalier : le seuil ne sort jamais du cadran.
@@ -137,7 +137,7 @@ fn peindre_cadran(
             position(o, v, RAYON),
             position(o, v, RAYON - 5.),
             1.,
-            rgb(0x3a3f4b),
+            rgb(BORDURE),
         );
         v += if v < 5. {
             1.
@@ -155,7 +155,7 @@ fn peindre_cadran(
             position(o, v, RAYON),
             position(o, v, RAYON - 12.),
             1.5,
-            rgb(BORDURE),
+            rgb(TRAIT),
         );
     }
 
@@ -284,7 +284,7 @@ fn peindre_courbe(bounds: Bounds<Pixels>, seuils: &[f64], window: &mut Window) {
 
     let (derniere, precedentes) = points.split_last().expect("au moins deux points");
     for &p in precedentes {
-        rond(window, p, 3.5, rgb(FOND), Some(rgb(DISCRET)));
+        rond(window, p, 3.5, rgb(PANNEAU), Some(rgb(DISCRET)));
     }
     for (r, alpha) in [(10., 0.06), (8., 0.14)] {
         rond(window, *derniere, r, rgb(LUMINEUX).alpha(alpha), None);
@@ -361,7 +361,12 @@ fn trait_droit(
     trait_continu(window, &[a, b], largeur, couleur.into());
 }
 
-fn trait_continu(window: &mut Window, points: &[Point<Pixels>], largeur: f32, fond: Background) {
+pub fn trait_continu(
+    window: &mut Window,
+    points: &[Point<Pixels>],
+    largeur: f32,
+    fond: Background,
+) {
     let mut chemin = trace(largeur);
     chemin.move_to(points[0]);
     for &p in &points[1..] {

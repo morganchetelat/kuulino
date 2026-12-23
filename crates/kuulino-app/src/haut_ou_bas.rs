@@ -1,27 +1,49 @@
 //! Les écrans de « Haut ou bas » : deux notes l'une après l'autre, la réponse, puis le
 //! seuil en fin de séance.
 
-use gpui::{Context, Div, SharedString, Task, div, prelude::*, px, rgb};
-use kuulino_audio::TIMBRE;
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, Context, Div, FontWeight, SharedString, Task, div,
+    prelude::*, px, rgb,
+};
 use kuulino_exercices::haut_ou_bas::{
     Bilan, Details, HautOuBas, ID, NotePlusHaute, Progression, Question, VERSION,
 };
 use web_time::Instant;
 
 use crate::{
-    Ecran, Exercice, Kuulino, Sorte, barre_seance, bouton_reecouter, bouton_suivant, progres,
+    Ecran, Exercice, Kuulino, Sorte, bouton_reecouter, bouton_suivant, boutons_bilan,
+    corde::corde,
+    progres,
     seance::Seance,
     ui::{
-        BORDURE, DISCRET, LARGEUR_COURBE_CARTE, PANNEAU, PANNEAU_SURVOL, bouton, carte,
-        date_courte, decimal, statistique,
+        BORDURE, CHAUD, DISCRET, FROID, LARGEUR_COURBE_CARTE, LUMINEUX, PANNEAU, PANNEAU_SURVOL,
+        TEXTE, TRAIT, bouton_principal, carte, date_courte, decimal, statistique,
     },
 };
+
+/// Après une bonne réponse, le temps d'entendre l'accord avant la question suivante.
+const ENCHAINEMENT: Duration = Duration::from_millis(1500);
 
 pub struct EnCours {
     exercice: HautOuBas,
     etape: Etape,
-    /// Passe de l'écoute à la réponse quand les notes finissent.
+    /// Passe de l'écoute à la réponse quand les notes finissent, puis d'une bonne réponse à
+    /// la question suivante.
     minuterie: Option<Task<()>>,
+    /// Les deux notes jouées en dernier, tant que rien d'autre ne les a remplacées.
+    lecture: Option<Lecture>,
+    lectures: usize,
+}
+
+/// Une écoute des deux notes, pour faire vibrer leurs cordes. Le numéro distingue les écoutes
+/// et relance l'animation à chacune.
+#[derive(Clone, Copy)]
+struct Lecture {
+    numero: usize,
+    /// De l'envoi au moteur audio à la fin de la seconde note.
+    duree: Duration,
 }
 
 enum Etape {
@@ -46,16 +68,28 @@ impl EnCours {
             exercice,
             etape,
             minuterie: None,
+            lecture: None,
+            lectures: 0,
         }
     }
 
     pub fn suivante(&mut self) {
+        self.minuterie = None;
         self.etape = Etape::Ecoute(self.exercice.question());
     }
 
-    /// À la pause : sans minuterie, une écoute coupée ne passe pas à la réponse.
+    /// À la pause : sans minuterie, une écoute coupée ne passe pas à la réponse, ni une bonne
+    /// réponse à la question suivante.
     pub fn suspendre(&mut self) {
         self.minuterie = None;
+    }
+
+    /// Quand le son est coupé, les cordes ne vibrent plus et la question suivante attend.
+    pub fn faire_silence(&mut self) {
+        self.lecture = None;
+        if matches!(self.etape, Etape::Revele { .. }) {
+            self.minuterie = None;
+        }
     }
 
     fn question(&self) -> Question {
@@ -73,38 +107,166 @@ impl EnCours {
             Etape::Revele { question, .. } => (seance.essais, question.ecart_cents.abs()),
             _ => (seance.essais + 1, self.exercice.ecart()),
         };
-        format!(
-            "Essai {numero} · {} · écart {} cents",
-            seance.temps(),
-            decimal(ecart, 1)
-        )
-    }
-
-    pub fn aide(&self) -> &'static str {
-        match self.etape {
-            Etape::Ecoute(_) => {
-                "Écoute…   R : réécouter   S : silence   P : pause   Échap : terminer"
-            }
-            Etape::Reponse { .. } => {
-                "← ou 1 : la première   → ou 2 : la seconde   R : réécouter   S : silence   \
-                 P : pause   Échap : terminer"
-            }
-            Etape::Revele { .. } => {
-                "Entrée : suivant   R : réécouter   S : silence   P : pause   Échap : terminer"
-            }
-        }
+        format!("Essai {numero} · {} cents", decimal(ecart, 1))
     }
 
     pub fn vue(&self, cx: &mut Context<Kuulino>) -> Div {
-        match self.etape {
-            Etape::Ecoute(_) => question_vue(false, cx),
-            Etape::Reponse { .. } => question_vue(true, cx),
+        let question = self.question();
+        let titre = match self.etape {
+            Etape::Ecoute(_) => "Écoute…",
+            Etape::Reponse { .. } => "Laquelle est la plus haute ?",
             Etape::Revele {
-                question,
-                reponse,
-                bonne,
-            } => revele_vue(question, reponse, bonne, cx),
-        }
+                bonne: true,
+                reponse: NotePlusHaute::Premiere,
+                ..
+            } => "Oui, la première",
+            Etape::Revele { bonne: true, .. } => "Oui, la seconde",
+            Etape::Revele {
+                reponse: NotePlusHaute::Seconde,
+                ..
+            } => "Non, c'était la première",
+            Etape::Revele { .. } => "Non, c'était la seconde",
+        };
+        let revele = matches!(self.etape, Etape::Revele { .. });
+        let sous_titre = match revele {
+            true => format!("{} cents d'écart", decimal(question.ecart_cents.abs(), 1)),
+            false => " ".into(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_6()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(32.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(titre),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .text_color(rgb(DISCRET))
+                            .child(sous_titre),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_6()
+                    .child(self.note_vue(NotePlusHaute::Premiere, cx))
+                    .child(self.note_vue(NotePlusHaute::Seconde, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(bouton_reecouter(cx))
+                    .when(revele, |d| d.child(bouton_suivant(cx))),
+            )
+    }
+
+    /// Une des deux notes : sa corde vibre quand elle sonne, et l'on clique dessus pour
+    /// répondre. Après la réponse, la corde monte ou descend selon sa hauteur.
+    fn note_vue(&self, note: NotePlusHaute, cx: &mut Context<Kuulino>) -> impl IntoElement {
+        let (id, rang, nom, touche) = match note {
+            NotePlusHaute::Premiere => ("premiere", 0, "La première", "← ou 1"),
+            NotePlusHaute::Seconde => ("seconde", 1, "La seconde", "→ ou 2"),
+        };
+        let actif = matches!(self.etape, Etape::Reponse { .. });
+        let revele = match self.etape {
+            Etape::Revele {
+                question, reponse, ..
+            } => Some((question.plus_haute() == note, reponse == note)),
+            _ => None,
+        };
+        let (couleur, decalage, legende) = match revele {
+            Some((true, _)) => (CHAUD, -26., "plus haute"),
+            Some((false, _)) => (FROID, 26., "plus basse"),
+            None => (LUMINEUX, 0., touche),
+        };
+        let choisie = revele.is_some_and(|(_, choisie)| choisie);
+        div()
+            .id(id)
+            .w(px(300.))
+            .h(px(230.))
+            .p_5()
+            .flex()
+            .flex_col()
+            .items_center()
+            .rounded(px(20.))
+            .bg(rgb(PANNEAU))
+            .border_2()
+            .border_color(rgb(match (choisie, actif) {
+                (true, _) => couleur,
+                (_, true) => BORDURE,
+                _ => PANNEAU,
+            }))
+            .child(
+                div().w_full().h(px(120.)).child(
+                    div()
+                        .relative()
+                        .top(px(decalage))
+                        .size_full()
+                        .child(self.corde_vue(rang, couleur)),
+                ),
+            )
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(if actif || revele.is_some() {
+                        TEXTE
+                    } else {
+                        DISCRET
+                    }))
+                    .child(nom),
+            )
+            .child(
+                div()
+                    .text_color(rgb(if revele.is_some() { couleur } else { DISCRET }))
+                    .child(legende),
+            )
+            .when(actif, |d| {
+                d.cursor_pointer()
+                    .hover(|s| s.bg(rgb(PANNEAU_SURVOL)).border_color(rgb(TRAIT)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.repondre(note, cx)))
+            })
+    }
+
+    fn corde_vue(&self, rang: usize, couleur: u32) -> AnyElement {
+        let Some(lecture) = self.lecture else {
+            return corde(rgb(couleur), 0., 0.).into_any_element();
+        };
+        let question = self.question();
+        let note = question.notes()[rang];
+        let duree_s = lecture.duree.as_secs_f64();
+        // Le moteur audio laisse une marge avant la première note.
+        let debut_s = duree_s - question.duree_s() + note.debut_s;
+        div()
+            .size_full()
+            .with_animation(
+                ("corde", 2 * lecture.numero + rang),
+                Animation::new(lecture.duree),
+                move |d, k| {
+                    let instant = f64::from(k) * duree_s - debut_s;
+                    let amplitude = if (0. ..note.duree_s).contains(&instant) {
+                        let attaque = (instant / 0.03).min(1.);
+                        let relache = ((note.duree_s - instant) / 0.25).min(1.);
+                        38. * attaque * relache * (-0.8 * instant).exp()
+                    } else {
+                        0.
+                    };
+                    d.child(corde(rgb(couleur), amplitude as f32, instant as f32))
+                },
+            )
+            .into_any_element()
     }
 }
 
@@ -124,10 +286,17 @@ impl Kuulino {
             return;
         };
         let question = courant.question();
-        let Some(duree) = self.son.jouer(&question.notes()) else {
+        let Some(duree) = self.son.jouer(self.instrument, &question.notes()) else {
             cx.notify();
             return;
         };
+        courant.minuterie = None;
+        courant.lectures += 1;
+        courant.lecture = Some(Lecture {
+            numero: courant.lectures,
+            duree,
+        });
+        cx.notify();
         if matches!(courant.etape, Etape::Revele { .. }) {
             return;
         }
@@ -150,7 +319,6 @@ impl Kuulino {
             })
             .ok();
         }));
-        cx.notify();
     }
 
     /// Rejoue la question après une pause, si la réponse n'est pas encore donnée.
@@ -188,7 +356,7 @@ impl Kuulino {
             reference_hz: question.reference_hz,
             seconde_hz: question.seconde_hz,
             ecart_cents: question.ecart_cents,
-            timbre: TIMBRE.into(),
+            timbre: self.instrument.timbre().into(),
             reponse,
             bonne,
             temps_reponse_ms: depuis.elapsed().as_millis() as u32,
@@ -201,85 +369,30 @@ impl Kuulino {
             bonne,
         };
         self.carnet.enregistrer(essai);
+        if bonne {
+            self.feliciter(&question, cx);
+        } else {
+            // On réentend les deux notes en voyant laquelle est la plus haute.
+            self.haut_ou_bas_ecouter(false, cx);
+        }
         cx.notify();
     }
-}
 
-fn question_vue(actif: bool, cx: &mut Context<Kuulino>) -> Div {
-    let consigne = if actif {
-        "Quelle note était la plus haute ?"
-    } else {
-        "Écoute les deux notes…"
-    };
-    let zone = |id: &'static str, texte: &'static str, touche: &'static str, note| {
-        let zone = div()
-            .id(id)
-            .w(px(220.))
-            .h(px(140.))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .items_center()
-            .justify_center()
-            .rounded_lg()
-            .bg(rgb(PANNEAU))
-            .border_2()
-            .border_color(rgb(BORDURE))
-            .child(div().text_size(px(24.)).child(texte))
-            .child(div().text_sm().text_color(rgb(DISCRET)).child(touche));
-        if actif {
-            zone.cursor_pointer()
-                .hover(|s| s.bg(rgb(PANNEAU_SURVOL)))
-                .on_click(cx.listener(move |this, _, _, cx| this.repondre(note, cx)))
-        } else {
-            zone.opacity(0.35)
-        }
-    };
-    let premiere = zone("premiere", "La première", "← ou 1", NotePlusHaute::Premiere);
-    let seconde = zone("seconde", "La seconde", "→ ou 2", NotePlusHaute::Seconde);
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_6()
-        .child(div().text_size(px(20.)).child(consigne))
-        .child(div().flex().gap_6().child(premiere).child(seconde))
-        .child(barre_seance([bouton_reecouter(cx)], cx))
-}
-
-fn revele_vue(
-    question: Question,
-    reponse: NotePlusHaute,
-    bonne: bool,
-    cx: &mut Context<Kuulino>,
-) -> Div {
-    let solution = match question.plus_haute() {
-        NotePlusHaute::Premiere => "La première note était plus haute",
-        NotePlusHaute::Seconde => "La seconde note était plus haute",
-    };
-    let verdict = match (bonne, reponse) {
-        (true, _) => "Bonne réponse",
-        (false, NotePlusHaute::Premiere) => "Tu as choisi la première",
-        (false, NotePlusHaute::Seconde) => "Tu as choisi la seconde",
-    };
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap_4()
-        .child(div().text_size(px(20.)).child(verdict))
-        .child(div().text_size(px(24.)).child(solution))
-        .child(
-            div()
-                .text_size(px(56.))
-                .child(format!("{} cents", decimal(question.ecart_cents.abs(), 1))),
-        )
-        .child(
-            div()
-                .text_color(rgb(DISCRET))
-                .child("d'écart entre les deux notes"),
-        )
-        .child(barre_seance([bouton_reecouter(cx), bouton_suivant(cx)], cx))
+    /// Un accord depuis la note la plus grave, puis la question suivante, sans rien toucher.
+    fn feliciter(&mut self, question: &Question, cx: &mut Context<Self>) {
+        self.son.arpege(
+            self.instrument,
+            question.reference_hz.min(question.seconde_hz),
+        );
+        let Some((_, courant)) = en_cours(&mut self.ecran) else {
+            return;
+        };
+        courant.lecture = None;
+        courant.minuterie = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ENCHAINEMENT).await;
+            this.update(cx, |this, cx| this.continuer(cx)).ok();
+        }));
+    }
 }
 
 pub fn bilan_vue(bilans: &[Bilan], bilan: &Bilan, cx: &mut Context<Kuulino>) -> Div {
@@ -336,51 +449,52 @@ pub fn bilan_vue(bilans: &[Bilan], bilan: &Bilan, cx: &mut Context<Kuulino>) -> 
                 .text_color(rgb(DISCRET))
                 .child("Le seuil est l'écart que tu reconnais environ 7 fois sur 10."),
         )
-        .child(
-            bouton("nouvelle", "Nouvelle séance")
-                .on_click(cx.listener(|this, _, _, cx| this.commencer(Sorte::HautOuBas, cx))),
-        )
+        .child(boutons_bilan(Sorte::HautOuBas, cx))
 }
 
 /// La carte de l'accueil, avec le seuil actuel et sa courbe recalculés à partir du journal.
 pub fn carte_accueil(bilans: &[Bilan], cx: &mut Context<Kuulino>) -> Div {
     let progression = Progression::a(bilans, None);
     let resume = match (progression.seuils.last(), progression.depart()) {
-        _ if bilans.is_empty() => "Aucune séance enregistrée pour l'instant.".into(),
+        _ if bilans.is_empty() => "Deux notes proches. Laquelle est la plus haute ?".into(),
         (None, _) => "Pas encore de seuil : il faut en général 40 à 60 essais.".into(),
         (Some(&seuil), Some(depart)) if progression.seuils.len() > 1 => format!(
-            "Ton seuil : {} cents, contre {} à ta première séance.",
+            "Ton seuil : {} cents, contre {} au début.",
             decimal(seuil, 1),
             decimal(depart, 1)
         ),
         (Some(&seuil), _) => format!("Ton seuil : {} cents.", decimal(seuil, 1)),
     };
-    carte(
-        Sorte::HautOuBas.nom(),
-        "Deux notes proches, l'une après l'autre. Laquelle est la plus haute ? \
-         L'écart se resserre quand tu réussis.",
-    )
-    .child(
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .flex_1()
-            .child(div().text_sm().child(resume))
-            .when(progression.seuils.len() > 1, |d| {
-                d.child(progres::courbe(
-                    &progression.seuils,
-                    date_du_premier_seuil(bilans),
-                    date_du_dernier_seuil(bilans, None),
-                    LARGEUR_COURBE_CARTE,
-                    56.,
-                ))
-            }),
-    )
-    .child(
-        bouton("commencer", "Commencer · 10 min (1)")
-            .on_click(cx.listener(|this, _, _, cx| this.commencer(Sorte::HautOuBas, cx))),
-    )
+    let dessin = div().h(px(110.)).map(|d| {
+        if progression.seuils.len() > 1 {
+            return d.child(progres::courbe(
+                &progression.seuils,
+                date_du_premier_seuil(bilans),
+                date_du_dernier_seuil(bilans, None),
+                LARGEUR_COURBE_CARTE,
+                84.,
+            ));
+        }
+        let note = |couleur: u32, haut: f32| {
+            div()
+                .flex_1()
+                .h(px(76.))
+                .mt(px(haut))
+                .child(corde(rgb(couleur), 22., 0.))
+        };
+        d.flex()
+            .gap_5()
+            .child(note(FROID, 26.))
+            .child(note(CHAUD, 4.))
+    });
+    carte(dessin, Sorte::HautOuBas.nom())
+        .child(div().flex_1().text_color(rgb(DISCRET)).child(resume))
+        .child(
+            bouton_principal("commencer", "Commencer", "1", cx, |this, cx| {
+                this.commencer(Sorte::HautOuBas, cx)
+            })
+            .mt_2(),
+        )
 }
 
 /// Date de la dernière séance avec un seuil, jusqu'à `seance` comprise. Même lecture

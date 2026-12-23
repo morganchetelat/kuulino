@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 gpui.workspace = true
+gpui-kit.workspace = true
 # Sans la feature `multithreaded` : le web tourne sur un seul thread et compile en Rust stable.
 gpui_platform.workspace = true
 kuulino-audio.workspace = true

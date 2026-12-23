@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui::SharedString;
-use kuulino_audio::{Moteur, Note};
-use kuulino_core::hauteur::NoteJouee;
+use kuulino_audio::{Instrument, Moteur, Note};
+use kuulino_core::hauteur::{NoteJouee, arpege};
 use web_time::Instant;
 
 #[derive(Default)]
@@ -33,7 +33,21 @@ impl Son {
 
     /// Joue les notes et renvoie le délai jusqu'à la fin de la dernière, ou rien en cas
     /// d'échec.
-    pub fn jouer(&mut self, notes: &[NoteJouee]) -> Option<Duration> {
+    pub fn jouer(&mut self, instrument: Instrument, notes: &[NoteJouee]) -> Option<Duration> {
+        self.jouer_a(instrument, 1., notes)
+    }
+
+    /// Égrène un accord majeur depuis `hz`, plus doucement que les questions.
+    pub fn arpege(&mut self, instrument: Instrument, hz: f64) -> Option<Duration> {
+        self.jouer_a(instrument, 0.5, &arpege(hz))
+    }
+
+    fn jouer_a(
+        &mut self,
+        instrument: Instrument,
+        volume: f64,
+        notes: &[NoteJouee],
+    ) -> Option<Duration> {
         let notes: Vec<Note> = notes
             .iter()
             .map(|n| Note {
@@ -42,7 +56,7 @@ impl Son {
                 duree_s: n.duree_s,
             })
             .collect();
-        let resultat = self.moteur.as_mut()?.jouer(&notes);
+        let resultat = self.moteur.as_mut()?.jouer(instrument, volume, &notes);
         let duree = self.suivre(resultat, "Lecture impossible")?;
         self.fin = Some(Instant::now() + duree);
         Some(duree)
