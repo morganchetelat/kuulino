@@ -4,6 +4,7 @@
 pub mod accord_juste;
 mod alea;
 pub mod haut_ou_bas;
+pub mod intervalles;
 
 fn mediane(valeurs: &[f64]) -> Option<f64> {
     let mut triees = valeurs.to_vec();

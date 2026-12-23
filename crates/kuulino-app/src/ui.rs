@@ -31,7 +31,7 @@ pub const FROID: u32 = 0x6fb7ff;
 pub const LUMINEUX: u32 = 0xfff1cc;
 
 /// Largeur d'une carte de l'accueil, et de la courbe qu'elle contient.
-pub const LARGEUR_CARTE: f32 = 400.;
+pub const LARGEUR_CARTE: f32 = 282.;
 pub const LARGEUR_COURBE_CARTE: f32 = LARGEUR_CARTE - 48.;
 
 // Les icônes sont embarquées : dans le navigateur, le kit irait sinon les chercher en ligne.

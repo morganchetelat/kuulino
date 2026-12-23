@@ -4,8 +4,10 @@
 //! aux séances. Chaque exercice a son module, avec son état, ses touches et ses écrans.
 
 mod accord;
+mod clavier;
 mod corde;
 mod haut_ou_bas;
+mod intervalles;
 mod progres;
 mod seance;
 mod son;
@@ -24,7 +26,7 @@ use gpui_kit::{
 };
 use kuulino_audio::Instrument;
 use kuulino_core::hauteur::midi_hz;
-use kuulino_exercices::{accord_juste, haut_ou_bas as hob};
+use kuulino_exercices::{accord_juste, haut_ou_bas as hob, intervalles as inter};
 
 use seance::{Carnet, Seance, maintenant_ms};
 use son::Son;
@@ -37,6 +39,7 @@ use ui::{
 enum Sorte {
     HautOuBas,
     Accord,
+    Intervalles,
 }
 
 impl Sorte {
@@ -44,6 +47,7 @@ impl Sorte {
         match self {
             Self::HautOuBas => "Haut ou bas",
             Self::Accord => "Accord juste",
+            Self::Intervalles => "Intervalles",
         }
     }
 }
@@ -53,11 +57,13 @@ enum Ecran {
     Seance(Seance, Exercice),
     BilanHautOuBas(hob::Bilan),
     BilanAccord(accord_juste::Bilan),
+    BilanIntervalles(inter::Bilan),
 }
 
 enum Exercice {
     HautOuBas(haut_ou_bas::EnCours),
     Accord(accord::EnCours),
+    Intervalles(intervalles::EnCours),
 }
 
 struct Kuulino {
@@ -70,6 +76,9 @@ struct Kuulino {
     /// Bilans des séances, recalculés à l'ouverture et à chaque fin de séance.
     bilans: Vec<hob::Bilan>,
     bilans_accord: Vec<accord_juste::Bilan>,
+    bilans_intervalles: Vec<inter::Bilan>,
+    /// Les intervalles ouverts, recalculés en même temps que les bilans.
+    parcours: inter::Parcours,
     ecran: Ecran,
 }
 
@@ -80,6 +89,8 @@ impl Kuulino {
             focus,
             bilans: hob::bilans(&journal),
             bilans_accord: accord_juste::bilans(&journal),
+            bilans_intervalles: inter::bilans(&journal),
+            parcours: inter::Parcours::relire(&journal),
             carnet: Carnet::new(stockage, journal),
             son: Son::default(),
             instrument: Instrument::Piano,
@@ -107,6 +118,9 @@ impl Kuulino {
         let exercice = match sorte {
             Sorte::HautOuBas => Exercice::HautOuBas(haut_ou_bas::EnCours::new(maintenant)),
             Sorte::Accord => Exercice::Accord(accord::EnCours::new(maintenant)),
+            Sorte::Intervalles => {
+                Exercice::Intervalles(intervalles::EnCours::new(maintenant, self.parcours.clone()))
+            }
         };
         self.ecran = Ecran::Seance(seance, exercice);
         self.ecouter(true, cx);
@@ -117,6 +131,7 @@ impl Kuulino {
         match &self.ecran {
             Ecran::Seance(_, Exercice::HautOuBas(_)) => self.haut_ou_bas_ecouter(compter, cx),
             Ecran::Seance(_, Exercice::Accord(_)) => self.accord_ecouter(compter, cx),
+            Ecran::Seance(_, Exercice::Intervalles(_)) => self.intervalles_ecouter(compter, cx),
             _ => {}
         }
     }
@@ -125,6 +140,7 @@ impl Kuulino {
         match &self.ecran {
             Ecran::Seance(_, Exercice::HautOuBas(_)) => self.haut_ou_bas_ecouter(true, cx),
             Ecran::Seance(_, Exercice::Accord(_)) => self.accord_reecouter(cx),
+            Ecran::Seance(_, Exercice::Intervalles(_)) => self.intervalles_ecouter(true, cx),
             _ => {}
         }
     }
@@ -146,6 +162,7 @@ impl Kuulino {
         match exercice {
             Exercice::HautOuBas(courant) => courant.suivante(),
             Exercice::Accord(courant) => courant.suivante(),
+            Exercice::Intervalles(courant) => courant.suivante(),
         }
         self.ecouter(true, cx);
     }
@@ -159,6 +176,7 @@ impl Kuulino {
             match exercice {
                 Exercice::HautOuBas(courant) => courant.suspendre(),
                 Exercice::Accord(courant) => courant.suspendre(),
+                Exercice::Intervalles(courant) => courant.suspendre(),
             }
             self.couper_son(cx);
             return;
@@ -166,6 +184,7 @@ impl Kuulino {
         match exercice {
             Exercice::HautOuBas(_) => self.haut_ou_bas_reprendre(cx),
             Exercice::Accord(_) => self.accord_reprendre(cx),
+            Exercice::Intervalles(_) => self.intervalles_reprendre(cx),
         }
         cx.notify();
     }
@@ -174,8 +193,10 @@ impl Kuulino {
     /// le relance.
     fn couper_son(&mut self, cx: &mut Context<Self>) {
         self.son.couper();
-        if let Ecran::Seance(_, Exercice::HautOuBas(courant)) = &mut self.ecran {
-            courant.faire_silence();
+        match &mut self.ecran {
+            Ecran::Seance(_, Exercice::HautOuBas(courant)) => courant.faire_silence(),
+            Ecran::Seance(_, Exercice::Intervalles(courant)) => courant.faire_silence(),
+            _ => {}
         }
         cx.notify();
     }
@@ -201,6 +222,8 @@ impl Kuulino {
         self.son.fermer();
         self.bilans = hob::bilans(&self.carnet.journal);
         self.bilans_accord = accord_juste::bilans(&self.carnet.journal);
+        self.bilans_intervalles = inter::bilans(&self.carnet.journal);
+        self.parcours = inter::Parcours::relire(&self.carnet.journal);
         self.ecran = match exercice {
             Exercice::HautOuBas(_) => self
                 .bilans
@@ -214,6 +237,12 @@ impl Kuulino {
                 .find(|bilan| bilan.seance == seance.id)
                 .cloned()
                 .map_or(Ecran::Accueil, Ecran::BilanAccord),
+            Exercice::Intervalles(_) => self
+                .bilans_intervalles
+                .iter()
+                .find(|bilan| bilan.seance == seance.id)
+                .cloned()
+                .map_or(Ecran::Accueil, Ecran::BilanIntervalles),
         };
         cx.notify();
     }
@@ -235,9 +264,16 @@ impl Kuulino {
             _ if en_pause => return,
             (Ecran::Accueil, "1") => self.commencer(Sorte::HautOuBas, cx),
             (Ecran::Accueil, "2") => self.commencer(Sorte::Accord, cx),
+            (Ecran::Accueil, "3") => self.commencer(Sorte::Intervalles, cx),
             (Ecran::BilanHautOuBas(_), "enter" | "space") => self.commencer(Sorte::HautOuBas, cx),
             (Ecran::BilanAccord(_), "enter" | "space") => self.commencer(Sorte::Accord, cx),
-            (Ecran::BilanHautOuBas(_) | Ecran::BilanAccord(_), "escape") => {
+            (Ecran::BilanIntervalles(_), "enter" | "space") => {
+                self.commencer(Sorte::Intervalles, cx)
+            }
+            (
+                Ecran::BilanHautOuBas(_) | Ecran::BilanAccord(_) | Ecran::BilanIntervalles(_),
+                "escape",
+            ) => {
                 self.ecran = Ecran::Accueil;
                 cx.notify();
             }
@@ -250,6 +286,11 @@ impl Kuulino {
             }
             (Ecran::Seance(_, Exercice::Accord(_)), _) => {
                 if !self.accord_touche(touche, cx) {
+                    return;
+                }
+            }
+            (Ecran::Seance(_, Exercice::Intervalles(_)), _) => {
+                if !self.intervalles_touche(touche, cx) {
                     return;
                 }
             }
@@ -268,6 +309,7 @@ impl Kuulino {
         let (sorte, detail) = match exercice {
             Exercice::HautOuBas(courant) => (Sorte::HautOuBas, courant.entete(seance)),
             Exercice::Accord(courant) => (Sorte::Accord, courant.entete(seance)),
+            Exercice::Intervalles(courant) => (Sorte::Intervalles, courant.entete(seance)),
         };
         let (icone_pause, nom_pause) = match seance.en_pause() {
             true => (IconName::Play, "Reprendre (P)"),
@@ -399,7 +441,12 @@ impl Kuulino {
                         self.instrument,
                         cx,
                     ))
-                    .child(accord::carte_accueil(&self.bilans_accord, cx)),
+                    .child(accord::carte_accueil(&self.bilans_accord, cx))
+                    .child(intervalles::carte_accueil(
+                        !self.bilans_intervalles.is_empty(),
+                        &self.parcours,
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -410,7 +457,7 @@ impl Kuulino {
                         div()
                             .pr_2()
                             .text_color(rgb(DISCRET))
-                            .child("Son de « Haut ou bas »"),
+                            .child("Son (sauf Accord juste)"),
                     )
                     .children(instruments),
             )
@@ -481,10 +528,12 @@ impl Render for Kuulino {
             Ecran::Accueil => self.accueil_vue(cx),
             Ecran::Seance(_, Exercice::HautOuBas(courant)) => courant.vue(cx),
             Ecran::Seance(_, Exercice::Accord(courant)) => courant.vue(cx),
+            Ecran::Seance(_, Exercice::Intervalles(courant)) => courant.vue(cx),
             Ecran::BilanHautOuBas(bilan) => {
                 haut_ou_bas::bilan_vue(&self.bilans, self.instrument, bilan, cx)
             }
             Ecran::BilanAccord(bilan) => accord::bilan_vue(&self.bilans_accord, bilan, cx),
+            Ecran::BilanIntervalles(bilan) => intervalles::bilan_vue(&self.parcours, bilan, cx),
         };
         div()
             .track_focus(&self.focus)
