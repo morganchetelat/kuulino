@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Prépare un orb Amp pour Kuulino : Rust stable, cible WebAssembly, Trunk
 # et les bibliothèques système dont GPUI et cpal ont besoin sous Linux.
+# Also fills target/, which the project snapshot keeps for later orbs.
 # Idempotent : sur un instantané déjà configuré, chaque étape est sautée.
 set -euo pipefail
 
 TRUNK_VERSION="0.22.2"
 
+started=$(date +%s)
 step() { echo "==> $1"; SECONDS=0; }
 done_step() { echo "    ($SECONDS s)"; }
 
@@ -35,9 +37,14 @@ if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/rustup" ]; th
     sh -s -- -y --profile minimal --default-toolchain stable --component clippy,rustfmt
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
-rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
-rustup default stable
-rustup target add wasm32-unknown-unknown
+# Keep the snapshot's Rust: a new version would recompile everything.
+# Amp rebuilds the snapshot from scratch at least every 72 h, with the latest stable.
+if ! rustc +stable --version >/dev/null 2>&1 ||
+  ! rustup target list --toolchain stable --installed | grep -qx wasm32-unknown-unknown; then
+  rustup toolchain install stable --profile minimal --component clippy,rustfmt \
+    --target wasm32-unknown-unknown --no-self-update
+  rustup default stable
+fi
 done_step
 
 step "Trunk $TRUNK_VERSION"
@@ -48,12 +55,22 @@ if ! trunk --version 2>/dev/null | grep -qx "trunk $TRUNK_VERSION"; then
 fi
 done_step
 
-step "Dépendances Cargo"
-cargo fetch --locked
-for spike in spikes/*/; do
-  [ -f "$spike/Cargo.lock" ] && cargo fetch --locked --manifest-path "$spike/Cargo.toml"
-done
-done_step
+# Amp stops setup after 20 minutes and then saves no snapshot. Stop earlier instead:
+# finished crates are kept, and the next setup resumes from there.
+BUDGET=$((17 * 60))
+precompile() {
+  step "Compilation : $*"
+  local left=$((BUDGET - ($(date +%s) - started)))
+  if ((left <= 0)) || ! timeout "$left" "$@"; then
+    echo "    incomplete: the orb still starts and compiles the rest on demand"
+  fi
+  done_step
+}
+
+# Same commands as in AGENTS.md: other options would need another cache.
+(cd crates/kuulino-app && precompile trunk build)
+precompile cargo test --workspace --locked --no-run
+precompile cargo clippy --workspace --all-targets --locked
 
 rustc --version
 cargo --version
