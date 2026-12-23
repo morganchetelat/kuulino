@@ -7,8 +7,9 @@ use gpui::{
     Animation, AnimationExt as _, AnyElement, Context, Div, FontWeight, SharedString, Task, div,
     prelude::*, px, rgb,
 };
+use kuulino_audio::Instrument;
 use kuulino_exercices::haut_ou_bas::{
-    Bilan, Details, HautOuBas, ID, NotePlusHaute, Progression, Question, VERSION,
+    Bilan, Details, HautOuBas, ID, NotePlusHaute, Progression, Question, VERSION, avec_timbre,
 };
 use web_time::Instant;
 
@@ -395,7 +396,23 @@ impl Kuulino {
     }
 }
 
-pub fn bilan_vue(bilans: &[Bilan], bilan: &Bilan, cx: &mut Context<Kuulino>) -> Div {
+/// Le seuil dépend du son : chaque instrument a le sien.
+fn a_l_instrument(instrument: Instrument) -> &'static str {
+    match instrument {
+        Instrument::Piano => "au piano",
+        Instrument::Guitare => "à la guitare",
+        Instrument::Rhodes => "au piano électrique",
+        Instrument::Harmonium => "à l'harmonium",
+    }
+}
+
+pub fn bilan_vue(
+    bilans: &[Bilan],
+    instrument: Instrument,
+    bilan: &Bilan,
+    cx: &mut Context<Kuulino>,
+) -> Div {
+    let bilans = &avec_timbre(bilans, instrument.timbre());
     let progression = Progression::a(bilans, Some(&bilan.seance));
     let id = SharedString::from(format!("cadran-{}", bilan.seance));
     div()
@@ -403,11 +420,10 @@ pub fn bilan_vue(bilans: &[Bilan], bilan: &Bilan, cx: &mut Context<Kuulino>) -> 
         .flex_col()
         .items_center()
         .gap_2()
-        .child(
-            div()
-                .text_color(rgb(DISCRET))
-                .child("Ton seuil aujourd'hui"),
-        )
+        .child(div().text_color(rgb(DISCRET)).child(format!(
+            "Ton seuil aujourd'hui, {}",
+            a_l_instrument(instrument)
+        )))
         .child(progres::cadran(id, &progression))
         .child(
             div()
@@ -452,18 +468,24 @@ pub fn bilan_vue(bilans: &[Bilan], bilan: &Bilan, cx: &mut Context<Kuulino>) -> 
         .child(boutons_bilan(Sorte::HautOuBas, cx))
 }
 
-/// La carte de l'accueil, avec le seuil actuel et sa courbe recalculés à partir du journal.
-pub fn carte_accueil(bilans: &[Bilan], cx: &mut Context<Kuulino>) -> Div {
+/// La carte de l'accueil, avec le seuil actuel et sa courbe pour l'instrument choisi,
+/// recalculés à partir du journal.
+pub fn carte_accueil(bilans: &[Bilan], instrument: Instrument, cx: &mut Context<Kuulino>) -> Div {
+    let jamais_joue = bilans.is_empty();
+    let bilans = &avec_timbre(bilans, instrument.timbre());
     let progression = Progression::a(bilans, None);
+    let avec = a_l_instrument(instrument);
     let resume = match (progression.seuils.last(), progression.depart()) {
-        _ if bilans.is_empty() => "Deux notes proches. Laquelle est la plus haute ?".into(),
-        (None, _) => "Pas encore de seuil : il faut en général 40 à 60 essais.".into(),
+        _ if jamais_joue => "Deux notes proches. Laquelle est la plus haute ?".into(),
+        (None, _) => {
+            format!("Pas encore de seuil {avec} : il faut en général 40 à 60 essais.")
+        }
         (Some(&seuil), Some(depart)) if progression.seuils.len() > 1 => format!(
-            "Ton seuil : {} cents, contre {} au début.",
+            "Ton seuil {avec} : {} cents, contre {} au début.",
             decimal(seuil, 1),
             decimal(depart, 1)
         ),
-        (Some(&seuil), _) => format!("Ton seuil : {} cents.", decimal(seuil, 1)),
+        (Some(&seuil), _) => format!("Ton seuil {avec} : {} cents.", decimal(seuil, 1)),
     };
     let dessin = div().h(px(110.)).map(|d| {
         if progression.seuils.len() > 1 {

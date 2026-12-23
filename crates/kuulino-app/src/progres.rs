@@ -309,7 +309,7 @@ pub fn phrase(progression: &Progression) -> StyledText {
     let ecart = seuil - recent;
     let debut = if ecart <= -0.05 {
         if gagne {
-            let texte = format!("{gain_texte} gagnés depuis ta première séance.");
+            let texte = format!("{gain_texte} gagnés depuis ta première séance avec ce son.");
             return en_lumiere(texte, 0..gain_texte.len());
         }
         format!("Mieux que tes dernières séances ({recent_texte}).")

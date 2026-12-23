@@ -394,7 +394,11 @@ impl Kuulino {
                 div()
                     .flex()
                     .gap_6()
-                    .child(haut_ou_bas::carte_accueil(&self.bilans, cx))
+                    .child(haut_ou_bas::carte_accueil(
+                        &self.bilans,
+                        self.instrument,
+                        cx,
+                    ))
                     .child(accord::carte_accueil(&self.bilans_accord, cx)),
             )
             .child(
@@ -477,7 +481,9 @@ impl Render for Kuulino {
             Ecran::Accueil => self.accueil_vue(cx),
             Ecran::Seance(_, Exercice::HautOuBas(courant)) => courant.vue(cx),
             Ecran::Seance(_, Exercice::Accord(courant)) => courant.vue(cx),
-            Ecran::BilanHautOuBas(bilan) => haut_ou_bas::bilan_vue(&self.bilans, bilan, cx),
+            Ecran::BilanHautOuBas(bilan) => {
+                haut_ou_bas::bilan_vue(&self.bilans, self.instrument, bilan, cx)
+            }
             Ecran::BilanAccord(bilan) => accord::bilan_vue(&self.bilans_accord, bilan, cx),
         };
         div()

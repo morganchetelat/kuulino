@@ -159,6 +159,8 @@ pub struct Bilan {
     pub seance: String,
     /// Date du premier essai.
     pub date: String,
+    /// Le son de la séance : il ne change pas en cours de route.
+    pub timbre: String,
     pub essais: usize,
     pub bonnes: usize,
     pub seuil: Option<f64>,
@@ -174,10 +176,24 @@ pub fn bilans(journal: &Journal) -> Vec<Bilan> {
                 essais: seance.details.len(),
                 bonnes: seance.details.iter().filter(|d| d.bonne).count(),
                 seuil: escalier.seuil(),
+                timbre: seance
+                    .details
+                    .first()
+                    .map_or(String::new(), |d| d.timbre.clone()),
                 seance: seance.id,
                 date: seance.date,
             }
         })
+        .collect()
+}
+
+/// Les bilans des séances jouées avec ce timbre. Le seuil dépend du son : comparer deux
+/// instruments ferait passer un changement de son pour un progrès.
+pub fn avec_timbre(bilans: &[Bilan], timbre: &str) -> Vec<Bilan> {
+    bilans
+        .iter()
+        .filter(|b| b.timbre == timbre)
+        .cloned()
         .collect()
 }
 
@@ -324,9 +340,34 @@ mod tests {
         assert_eq!(bilans.len(), 1);
         assert_eq!(bilans[0].essais, 150);
         assert_eq!(bilans[0].date, date_iso(1_005_000));
+        assert_eq!(bilans[0].timbre, "test");
         let seuil = exercice.seuil().expect("seuil après 150 essais");
         assert_eq!(bilans[0].seuil, Some(seuil));
         assert!((7.0..12.0).contains(&seuil), "seuil {seuil}");
+    }
+
+    /// Passer de l'harmonium au piano ne compte ni comme un progrès ni comme un recul.
+    #[test]
+    fn la_progression_se_suit_par_timbre() {
+        let bilan = |seance: &str, timbre: &str, seuil: f64| Bilan {
+            seance: seance.into(),
+            date: String::new(),
+            timbre: timbre.into(),
+            essais: 60,
+            bonnes: 45,
+            seuil: Some(seuil),
+        };
+        let bilans = [
+            bilan("a", "harmonium", 12.0),
+            bilan("b", "piano", 6.0),
+            bilan("c", "harmonium", 11.0),
+            bilan("d", "piano", 5.0),
+        ];
+        let piano = Progression::a(&avec_timbre(&bilans, "piano"), Some("d"));
+        assert_eq!(piano.seuils, [6.0, 5.0]);
+        assert_eq!(piano.recent, Some(6.0));
+        assert_eq!(piano.depart(), Some(6.0));
+        assert!(avec_timbre(&bilans, "guitare").is_empty());
     }
 
     /// La référence est la médiane des trois seuils d'avant, sans les séances trop courtes
@@ -336,6 +377,7 @@ mod tests {
         let bilan = |seance: &str, seuil: Option<f64>| Bilan {
             seance: seance.into(),
             date: String::new(),
+            timbre: String::new(),
             essais: 60,
             bonnes: 45,
             seuil,
